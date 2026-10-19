@@ -24,7 +24,7 @@ figures/poster/      poster figures (PNG)
 From the project folder:
 
 ```bash
-pip install -r requirements.txt     # pinned package versions (the ones recorded in Run_info)
+pip install -r requirements.txt     # pinned package versions
 pip list --outdated                 # optional: check for newer versions
 python3 study.py                    # full study
 ```
