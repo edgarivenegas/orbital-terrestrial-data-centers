@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the following metadata."
+
+title: "Orbital vs. Terrestrial Data Centers: Optimization Models and Reproducibility Package"
+
+type: software
+
+authors:
+  - family-names: "Venegas"
+    given-names: "Edgar"
+    orcid: "https://orcid.org/0009-0005-2520-6253"
+  
+version: "1.0.0"
+
+repository-code: "https://github.com/edgarivenegas/orbital-terrestrial-data-centers.git"
+
+license: "MIT"
+
+abstract: >-
+  This is the research software and reproducibility package for comparing orbital and terrestrial data center infrastructure using mixed-integer linear optimization. The repository contains the Orbital Data Center Model (ODCM) and Terrestrial Data Center Model (TDCM), along with the parameter traceability workbook, multiobjective optimiation, uncertainty and sensitivity analyses, lice-cycle assessment calculations, generated results, and figure-generation workflows used in teh accompanying research.
+
+keywords:
+  - "orbital data centers"
+  - "terrestrial data centers"
+  - "mixed-integer linear programming"
+  - "multi-objective optimization"
+  - "life-cycle assessment"
+  - "infrastructure optimization"
+  - "energy systems"

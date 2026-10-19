@@ -1,4 +1,4 @@
-# Orbital vs. Terrestrial Data Centers
+# Orbital vs. Terrestrial Data Centers: Optimization Models and Reproducibility Package
 
 Code, inputs and results for *Orbital vs. Terrestrial Data Center Infrastructure: A Multi-Objective Mixed-Integer Optimization and Life-Cycle Assessment* (Edgar Venegas and Siqian Shen, University of Michigan).
 
@@ -70,4 +70,4 @@ python3 figures.py                  # redraw the figures only
 - **Alternative inputs.** `TRACEABILITY_WORKBOOK` points the code at a different workbook.
 - **Run record.** `Run_info` records the machine, software versions, MIP gaps, and total and per-phase run times. `Cost_by_scale` records each solve's model size, gap, node count and timing.
 
-Numbers in the code are limited to unit conversions, Aqueduct class definitions, solver settings, seeds and plot styling. Every research input lives in the workbook.
+Numbers in the code are limited to unit conversions, Aqueduct class definitions, solver settings, seeds and plot styling. Every research input lives in the workbook. This research was conducted under the guidance of Prof. Siqian Shen at the University of Michigan.
