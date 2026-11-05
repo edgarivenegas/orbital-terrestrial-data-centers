@@ -1,20 +1,14 @@
 """
-multiobjective.py -- the multi-objective engine and the mixed portfolios.
+multiobjective.py -- multi-objective engine and mixed orbital-terrestrial portfolios.
 
-Engine (used by both models, the scenarios and the Monte Carlo):
-  payoff_table()   lexicographic payoff table -> ideal and nadir points
-  frontier()       augmented weighted Tchebycheff sweep over a simplex grid
-  pareto()         non-dominated filter
-  hypervolume()    exact hypervolume (2 or 3 objectives)
+  payoff_table()    lexicographic payoff table -> ideal and nadir points
+  frontier()        augmented weighted Tchebycheff sweep over a simplex grid
+  pareto()          non-dominated filter
+  hypervolume()     exact hypervolume (2 or 3 objectives)
   hv_contribution() share of the hypervolume an architecture adds
-
-Mixed portfolios: for orbital share s of the capacity target, the joint problem
-    min {C_O + C_T, G_O + G_T, W_O + W_T}, x_O at s x Target, x_T at (1 - s) x Target
-where G_O and G_T are conventional life-cycle GHG objectives; BC-inclusive
-screening is evaluated separately in lca.py.
-separates, because the models share only the target, so its Pareto set is the
-non-dominated filter of the Minkowski sum of the two frontiers. main() saves
-the Portfolios and Frontiers sheets of results/results.xlsx.
+Portfolios: for orbital share s, the Pareto set of {x_O at s x Target, x_T at (1 - s) x Target}
+is the non-dominated filter of the sum of the two frontiers.
+Sheets: Portfolios, Frontiers.
 """
 from __future__ import annotations
 
@@ -32,7 +26,6 @@ LEX_TOL = 1e-7          # lexicographic tie-break tolerance
 WEIGHT_FLOOR = 1e-3     # zero weights are raised to this floor
 REF_PAD = 0.1           # hypervolume reference point = 1 + REF_PAD in normalized space
 
-# Objective values
 def values(r, carbon_price_active=False):
     o = r["objectives"]
     cost = o.get("cost_with_carbon_price_musd") if carbon_price_active else o["financial_cost_musd"]
@@ -45,24 +38,15 @@ def values(r, carbon_price_active=False):
 def _obj_mode(k):
     return "cost" if k == "cost" else k
 
-# Payoff table and frontier
 def _run(solve, jobs, solve_many=None):
-    """Solve a list of independent (objective, kwargs) jobs, in parallel when
-    a solve_many callable is supplied (see _parallel), otherwise in order."""
+    """Solve (objective, kwargs) jobs, in parallel if solve_many is given."""
     if solve_many is not None and len(jobs) > 1:
         return solve_many(jobs)
     return [solve(o, **kw) for o, kw in jobs]
 
 
 def payoff_table(solve, objectives=OBJECTIVES, carbon_price_active=False, solve_many=None):
-    """
-    Lexicographic payoff table. For each objective k:
-      stage 1: min f_k
-      stage 2: min the (equally weighted, normalized) other objectives
-               subject to f_k <= f_k* (1 + tol)
-    Returns (rows, ideal, nadir); nadir = worst value of each objective
-    across the lexicographic optima (the standard payoff-table estimate).
-    """
+    """Lexicographic payoff table. Returns (rows, ideal, nadir)."""
     first = dict(zip(objectives, _run(solve, [(_obj_mode(k), {}) for k in objectives], solve_many)))
     for k, r in first.items():
         if not r["success"]:
@@ -91,17 +75,13 @@ def simplex_weights(k, steps):
 
 
 def frontier(solve, steps=4, objectives=OBJECTIVES, carbon_price_active=False, tag=None, solve_many=None):
-    """
-    Pareto frontier via augmented weighted Tchebycheff over a simplex grid.
-    Zero weights are replaced by a small floor so every solve stays properly
-    Pareto-optimal. Returns a list of point dicts (objective values + tag).
-    """
+    """Pareto frontier by augmented weighted Tchebycheff over a simplex grid; list of point dicts."""
     rows, ideal, nadir = payoff_table(solve, objectives, carbon_price_active, solve_many)
     pts = [dict(values(r, carbon_price_active), source="payoff", tag=tag, _r=r) for r in rows]
     spread = [k for k in objectives if nadir[k] - ideal[k] > 1e-9 * max(1.0, abs(ideal[k]))]
     if len(spread) <= 1:
-        return pareto(pts, objectives), ideal, nadir      # no trade-off: payoff rows suffice
-    grid = [w for w in simplex_weights(len(objectives), steps) if max(w) < 1.0]   # corners = payoff rows
+        return pareto(pts, objectives), ideal, nadir
+    grid = [w for w in simplex_weights(len(objectives), steps) if max(w) < 1.0]
     jobs = [("tchebycheff", {"scalarization": {"weights": {k: max(wk, WEIGHT_FLOOR) for k, wk in zip(objectives, w)},
                                                "ideal": ideal, "nadir": nadir}}) for w in grid]
     for w, r in zip(grid, _run(solve, jobs, solve_many)):
@@ -110,9 +90,7 @@ def frontier(solve, steps=4, objectives=OBJECTIVES, carbon_price_active=False, t
     return pareto(pts, objectives), ideal, nadir
 
 
-# Dominance, hypervolume
-PARETO_TOL = 1e-6      # relative: points closer than this in every objective are one point
-                       # (covers the lexicographic tolerance and the 1e-6 solver gap of the frontiers)
+PARETO_TOL = 1e-6   # relative merge tolerance
 
 
 def dominates(a, b, objectives=OBJECTIVES, tol=PARETO_TOL):
@@ -132,7 +110,7 @@ def pareto(points, objectives=OBJECTIVES):
         if any(dominates(q, p, objectives) for q in out):
             continue
         if any(all(abs(q[k] - p[k]) <= PARETO_TOL * max(1.0, abs(p[k])) for k in objectives) for q in out):
-            continue          # duplicate
+            continue
         out = [q for q in out if not dominates(p, q, objectives)]
         out.append(p)
     return out
@@ -178,11 +156,7 @@ def normalize(points, ideal, nadir, objectives=OBJECTIVES):
 
 
 def hv_contribution(all_points, subset_points, objectives=OBJECTIVES, ref_pad=REF_PAD):
-    """
-    Normalized hypervolume of the full frontier, of the subset-only frontier,
-    and the share of the full hypervolume that exists ONLY because of points
-    outside the subset.
-    """
+    """Hypervolume of the full and subset frontiers, and the share only the other points add."""
     full = pareto(all_points, objectives)
     sub = pareto(subset_points, objectives) if subset_points else []
     ideal = {k: min(p[k] for p in full) for k in objectives}
@@ -194,31 +168,8 @@ def hv_contribution(all_points, subset_points, objectives=OBJECTIVES, ref_pad=RE
     return hv_full, hv_sub, max(0.0, share)
 
 
-# --------------------------------------------------------------------------
-# Augmented weighted Tchebycheff scalarization (used inside both MILPs)
-# --------------------------------------------------------------------------
-# Why not the epsilon-constraint method alone?
-#     An epsilon cap is a hard preference ("never above X tCO2e"). Sweeping it
-#     on a uniform grid finds Pareto points, but the grid silently decides
-#     which trade-offs you see, and without augmentation a capped MILP can
-#     return weakly-dominated points.
-#
-# Why not a weighted sum?
-#     For a MILP the Pareto frontier is non-convex; a weighted sum can only
-#     reach points on its convex hull ("supported" points) and misses the rest.
-#
-# Augmented weighted Tchebycheff (Steuer & Choo 1983; Ehrgott 2005):
-#     min  z + rho * sum_k fhat_k(x)
-#     s.t. w_k * fhat_k(x) <= z                 for every objective k
-#          fhat_k(x) = (f_k(x) - ideal_k) / (nadir_k - ideal_k)
-#     * Every Pareto-optimal point (supported or not) is reachable for some
-#       weight vector w, and the small augmentation rho guarantees each
-#       solution is properly Pareto-optimal (never weakly dominated).
-#     * Weights act on NORMALIZED objectives, so w = (0.5, 0.5) means "equal
-#       relative distance from the best achievable value of each objective" --
-#       an interpretable, soft preference instead of an absolute cap.
-#     * Adds one continuous variable and one row per objective, so it keeps
-#       the models' size and solve times essentially unchanged.
+# Augmented weighted Tchebycheff: min z + rho sum fhat_k  s.t.  w_k fhat_k <= z,
+# fhat_k = (f_k - ideal_k) / (nadir_k - ideal_k).
 
 DEFAULT_RHO = 1e-4
 
@@ -256,8 +207,6 @@ def tchebycheff_extend(vectors: dict[str, np.ndarray], spec: dict):
     for k in names:
         rng = float(nadir[k]) - float(ideal[k])
         if rng <= 1e-9 * max(1.0, abs(float(ideal[k]))):
-            # Degenerate objective (no spread, or only floating-point noise):
-            # normalize by its magnitude so coefficients stay well scaled.
             rng = max(abs(float(ideal[k])), 1.0)
         vk = ext[k]
         c += rho * vk / rng
@@ -267,14 +216,13 @@ def tchebycheff_extend(vectors: dict[str, np.ndarray], spec: dict):
         rows.append((coeffs, w * float(ideal[k]) / rng))
     return ext, c, z, rows
 
-# Mixed orbital-terrestrial portfolios
 _STEP = data.SCALARS["portfolio_share_step"]
 SHARES = [round(_STEP * i, 6) for i in range(int(round(1 / _STEP)) + 1)]   # orbital share of capacity
 GAP = 1e-6
 TIME_LIMIT_S = float(os.environ.get("HYBRID_TIME_LIMIT_S", 60))
 WORKERS = int(os.environ.get("HYBRID_WORKERS", 1))
 STEPS = {"ODCM": 3, "TDCM": 4}                       # simplex resolution: 10 and 15 weight vectors
-S7 = list(data.SCENARIOS)[-1]
+S7 = data.TECH_SCENARIO
 TERRESTRIAL_CAP_SHARE = data.SCALARS["terrestrial_cap_share"]   # scarce-capacity case
 CASES = {
     "Baseline": dict(scenario=data.BASE_SCENARIO, terrestrial_cap_share=None),
@@ -288,7 +236,6 @@ def self_test():
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import lil_matrix
     P3 = lambda c, g, w: {"cost": c, "ghg": g, "water": w}
-    # Pareto filter: dominated and near-duplicate points removed.
     opts = {"A": (1, 10, 10), "B": (2, 6, 8), "C": (4, 4, 4), "D": (5, 5, 5), "E": (10, 1, 9),
             "F": (3, 9, 3), "G": (6, 8, 9), "C2": (4 * (1 + 1e-9), 4, 4)}
     pts = [dict(P3(*v), name=k) for k, v in opts.items()]
@@ -377,10 +324,9 @@ def combined_frontier(case, scenario, terrestrial_cap_share, verbose=True):
     instance = data.required_instance(scenario)
     zero = [{"cost": 0.0, "ghg": 0.0, "water": 0.0, "detail": ""}]
     combos = []
-    for s in SHARES:
+    s_min = 0.0 if terrestrial_cap_share is None else round(1.0 - terrestrial_cap_share, 9)
+    for s in [s_min] + [x for x in SHARES if x > s_min + 1e-9]:
         o_mw, t_mw = s * target, (1 - s) * target
-        if terrestrial_cap_share is not None and t_mw > terrestrial_cap_share * target + 1e-9:
-            continue
         o_pts = arch_frontier("ODCM", instance, mass, o_mw, scenario) if o_mw > 0 else zero
         t_pts = arch_frontier("TDCM", instance, mass, t_mw, scenario) if t_mw > 0 else zero
         combos += [{"case": case, "orbital_share": s, "orbital_mw": o_mw, "terrestrial_mw": t_mw,
@@ -402,10 +348,9 @@ def combined_frontier(case, scenario, terrestrial_cap_share, verbose=True):
 
 
 def scenario_frontiers(verbose=True):
-    """Pure-architecture frontiers of every scenario and the hypervolume
-    share that orbital designs add to their union."""
+    """Pure-architecture frontiers per scenario and the hypervolume share orbital designs add."""
     out = []
-    for name in data.SCENARIOS:
+    for name in data.CORE_SCENARIOS:
         instance, target, mass = data.required_instance(name), data.scenario_target_mw(name), float(data.DEFAULT_MODULE_MASS_T)
         o = arch_frontier("ODCM", instance, mass, target, name)
         t = arch_frontier("TDCM", instance, mass, target, name)

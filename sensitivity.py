@@ -1,18 +1,7 @@
 """
-sensitivity.py -- how much the conclusions depend on uncertain inputs.
-
-The workbook sheet Unsourced_Inputs lists every uncertain input, where its
-published bounds live, and whether it is sampled or zero-bounded:
-
-1. Monte Carlo: each sampled input is drawn from a triangular distribution
-   (low, base, high); both models' cost-conventional-GHG-water frontiers are re-optimized
-   for every sample.
-2. Bound tests: each zero-bounded cost block removed alone and together, the
-   launch-price projections, and best-case combinations.
-3. Break-even searches and a launch-price x non-compute-spacecraft-cost parity map.
-
-Tables are saved to results/results.xlsx (Uncertainty, MC_samples,
-Scenarios, Thresholds, Parity_map).
+sensitivity.py -- Monte Carlo, bound tests, break-even searches and the parity map.
+Uncertain inputs and their ranges come from the workbook sheet Unsourced_Inputs.
+Sheets: Uncertainty, MC_samples, Bounds, Thresholds, Parity_map.
 """
 from __future__ import annotations
 
@@ -130,7 +119,6 @@ def _field(path):
     return re.sub(r"\[[^\]]*\]", "[*]", path)
 
 
-# Every input path a scenario key or a Monte Carlo input is allowed to change.
 _STARSHIP = {"launch_options[*].vc_v", "eligible_launch_options[*].vc_v", "scalars.pi_dv"}
 SCENARIO_ALLOWED = {
     "launch_usd_per_kg": _STARSHIP,
@@ -142,6 +130,12 @@ SCENARIO_ALLOWED = {
     "it_hardware_cost_scale": {"scalars.C_IT_TDCM", "scalars.C_IT_ODCM"},
     "pue_overhead_scale": {"scalars.kappa1", "scalars.kappa2"},
     "water_intensity_scale": {"tdcm_sites[*].alpha"},
+    "terrestrial_cap_share": {"terrestrial_cap_mw"},
+    "terrestrial_cap_mw": {"terrestrial_cap_mw"},
+    "water_stress_threshold": {"scalars.water_stress_threshold"},
+    "water_stress_2050": {"scalars.water_stress_2050"},
+    "queue_completion_rate": {"scalars.queue_completion_rate", "tdcm_sites[*].CAPmax_d"},
+    "restricted_sites": {"tdcm_sites[*].restricted"},
 }
 MC_ALLOWED = {
     "launch_price": _STARSHIP,
@@ -157,9 +151,7 @@ MC_ALLOWED = {
 
 
 def isolation_check(verbose=True):
-    """Every scenario and every Monte Carlo input (at its low and high value)
-    changes only the inputs it is meant to change; scenario S3 changes only the
-    instance (I2) and target. Returns {case: [changed fields]}."""
+    """Check each scenario and Monte Carlo input changes only its intended inputs."""
     report = {}
     tgt, m = data.BASE_CASE_TARGET_MW, data.DEFAULT_MODULE_MASS_T
     for name in data.SCENARIOS:
@@ -168,10 +160,10 @@ def isolation_check(verbose=True):
         base, _ = data.make_run(instance_id=inst_id, module_mass_t=m, target_mw=target, scenario_name=data.BASE_SCENARIO)
         run, _ = data.make_run(instance_id=inst_id, module_mass_t=m, target_mw=target, scenario_name=name)
         changed = {_field(p) for p in _changed(base, run)}
-        allowed = set().union(*(SCENARIO_ALLOWED.get(k, set()) for k in diff if k not in ("target_mw", "instance_required")))
+        allowed = set().union(*(SCENARIO_ALLOWED.get(k, set()) for k in diff if k not in ("target_mw", "instance_required", "target_headroom_multiple")))
         assert changed <= allowed, (name, changed - allowed)
-        assert all(SCENARIO_ALLOWED[k] & changed for k in diff if k in SCENARIO_ALLOWED), name   # every key takes effect
-        if "instance_required" in diff:   # S3: I2 at the scenario target vs I1 at the same target
+        assert all(SCENARIO_ALLOWED[k] & changed for k in diff if k in SCENARIO_ALLOWED), name
+        if "instance_required" in diff:   # S3
             i1, _ = data.make_run(module_mass_t=m, target_mw=target, scenario_name=data.BASE_SCENARIO)
             s3 = {_field(p).split(".")[0].split("[")[0] for p in _changed(i1, run)}
             assert s3 <= {"instance_id", "manufacturers", "factories", "launch_sites", "launch_options",
@@ -207,12 +199,11 @@ def cost_ratio(values=None, **kw) -> dict:
     oc, tc = o["objectives"][key], t["objectives"][key]
     return {"odcm_musd": oc, "tdcm_musd": tc, "ratio": oc / tc}
 
-# Monte Carlo
 def _sample(args):
     i, x = args
     try:
         return _solve_sample(i, x)
-    except RuntimeError:          # a failed payoff solve: record the draw, drop it from the statistics
+    except RuntimeError:
         return dict(sample=i, **x, odcm_min_cost=np.nan, tdcm_min_cost=np.nan, cost_ratio=np.nan, ghg_ratio=np.nan,
                     water_ratio=np.nan, odcm_points_on_union=0, hv_share_added_by_orbital=np.nan)
 
@@ -262,14 +253,11 @@ def summarize(rows):
     return out
 
 
-# --------------------------------------------------------------------------
-# Bound tests
-# --------------------------------------------------------------------------
 def _price_at(usd_per_kg):
     return {"launch_price": usd_per_kg * data.STARSHIP_PAYLOAD_T * data.KG_PER_T / data.USD_PER_MUSD}
 
 
-S7 = data.scenario_diff(list(data.SCENARIOS)[-1])
+S7 = data.scenario_diff(data.TECH_SCENARIO)
 S5 = data.scenario_diff("S5 Grid-Stress-High")
 
 
@@ -293,7 +281,6 @@ def bound_cases():
     ]
 
 
-# Break-even thresholds and parity map
 BREAKEVEN = [   # name, value -> (register values, keywords), search range, unit
     ("Launch price", lambda v: ({"launch_price": v}, {}), (0.0, BASE_PRICE), "$M per flight"),
     ("Launch price, unsourced removed", lambda v: (dict(ALL_ZERO, launch_price=v), {}), (0.0, BASE_PRICE), "$M per flight"),
@@ -323,8 +310,7 @@ def breakeven(fn, lo, hi, iters=16):
     return 0.5 * (a + b), "parity threshold", best
 
 def map_axes():
-    """Launch $/kg: the target, projection and disclosed price with their geometric midpoints; non-compute spacecraft $/kg: the published range, its median, and
-    half the low and twice the high."""
+    """Parity-map axes: launch $/kg and non-compute spacecraft $/kg."""
     l_pts = [TARGET_KG, PROJ_KG, data.STARSHIP_USD_PER_KG]
     launch = sorted(set(l_pts + [float(np.sqrt(a * b)) for a, b in zip(l_pts, l_pts[1:])]))
     nc = (S["noncompute_low"], S["noncompute_usd_per_kg"], S["noncompute_high"])

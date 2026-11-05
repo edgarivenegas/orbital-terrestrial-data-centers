@@ -1,24 +1,12 @@
 """
 tdcm.py -- Terrestrial Data Center Model (TDCM), a MILP over candidate sites d.
 
-Variables per site: Cap_d >= 0 IT capacity [MW], E_d >= 0 annual electricity
-[MWh/yr], W_d >= 0 annual cooling water [ML/yr], G_d >= 0 annual grid GHG
-[tCO2e/yr], s_d binary activation.
-
-Objectives at every solution (one is minimized):
-  C_T  present-value cost [$M]: compute hardware at each refresh, facility
-       capital, land, maintenance, electricity and water at escalated prices,
-       and e-waste treatment of retired hardware. The carbon price enters the
-       objective only when carbon_price_in_cost = 1; the carbon-priced cost is
-       always reported.
-  G_T  conventional life-cycle GHG [tCO2e], undiscounted: grid electricity over
-       the horizon plus embodied carbon (IT at every refresh, the building once).
-       The BC-inclusive screening metric is ODCM-specific and is evaluated in lca.py.
-  W_T  life-cycle water [ML]: on-site cooling plus electricity-generation water.
-
-Constraints: B1 Cap_d <= CAPmax_d s_d; B2 E_d = PUE_d 8760 Cap_d;
-B3 W_d = alpha_d E_d; B4 G_d = gamma_d E_d; B5 sum Cap_d = target; sites at or
-above the Aqueduct high-stress threshold cannot be activated.
+Variables per site: Cap_d IT capacity [MW], E_d electricity [MWh/yr], W_d cooling
+water [ML/yr], G_d grid GHG [tCO2e/yr], s_d activation (binary).
+Objectives: C_T PV cost [$M], G_T conventional life-cycle GHG [tCO2e], W_T water [ML].
+Constraints: B1 Cap_d <= CAPmax_d s_d; B2 E_d = PUE_d 8760 Cap_d; B3 W_d = alpha_d E_d;
+B4 G_d = gamma_d E_d; B5 sum Cap_d = target; B6 sum Cap_d <= cap (S8 only);
+s_d = 0 for inadmissible sites (data.site_admissible).
 """
 from __future__ import annotations
 
@@ -29,7 +17,7 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import lil_matrix
 
 from data import (HOURS_PER_YEAR, KWH_PER_MWH, L_PER_ML, LCA_PARAMS, USD_PER_MUSD, annuity_factor, carbon_price_factors, escalated_annuity,
-                  eol_multiplier, refresh_count, refresh_multiplier)
+                  eol_multiplier, refresh_count, refresh_multiplier, site_admissible)
 
 ML_PER_MWH_PER_L_PER_KWH = KWH_PER_MWH / L_PER_ML         # 1 L/kWh = 1e-3 ML/MWh
 MUSD_PER_MWH_PER_USD_PER_KWH = KWH_PER_MWH / USD_PER_MUSD  # 1 $/kWh = $1e-3 M/MWh
@@ -57,7 +45,6 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
                             + rho * LCA_PARAMS["wcf_renewable"]["value"]) * ML_PER_MWH_PER_L_PER_KWH
     gamma = np.array([d["gamma"] for d in D])   # eGRID total output rate, kgCO2e/kWh = tCO2e/MWh
 
-    # Variable blocks: Cap, E, W, G, s.
     CAP, E, W, G, SV = (slice(k * n, (k + 1) * n) for k in range(5))
     nvar = 5 * n
 
@@ -67,7 +54,6 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
     refresh_mult = refresh_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])
     n_events = refresh_count(T, S["REFRESH_YEARS"])
     it_mass_t_per_mw = float(S["compute_mass_t_per_mw"]) * n_events
-    # Retired IT hardware is treated as e-waste at each retirement (years 5, 10, 15).
     ewaste_per_mw = S["eol_it_usd_per_t"] * it_mass_t_per_mw / n_events / USD_PER_MUSD * eol_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])
     embodied_per_mw = float(S["gamma_embodied_it"]) * n_events + float(S["gamma_embodied_structure"])
     land = np.array([d["LL"] for d in D])
@@ -85,8 +71,6 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
     c_water[W] = T
     c_water[E] = T * gen_water_ml_per_mwh
 
-    # Carbon price on annual emissions and on manufacturing when it occurs:
-    # IT at each refresh (discounted like the purchase), the structure at build.
     price = S["c_gamma"] / USD_PER_MUSD                                     # $M per tCO2e
     annual_pv, event_pv = carbon_price_factors(S)
     carbon_per_mw = price * (float(S["gamma_embodied_it"]) * event_pv + float(S["gamma_embodied_structure"]))
@@ -114,8 +98,8 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
     if z is not None:
         lb[z] = -np.inf
     ub[SV], integrality[SV] = 1.0, 1.0
-    ws = np.array([d["WS"] for d in D])
-    ub[SV][ws >= S["water_stress_threshold"]] = 0.0
+    admissible = np.array([site_admissible(d, S) for d in D])
+    ub[SV][~admissible] = 0.0
 
     def r(idx_val, lo=-np.inf, hi=np.inf):
         rows.append((idx_val, lo, hi))
@@ -126,6 +110,9 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
         r({W.start + i: 1.0, E.start + i: -water_ml_per_mwh[i]}, 0.0, 0.0)              # B3
         r({G.start + i: 1.0, E.start + i: -gamma[i]}, 0.0, 0.0)                         # B4
     r({CAP.start + i: 1.0 for i in range(n)}, target_mw, target_mw)                      # B5
+    cap_total = inst.get("terrestrial_cap_mw")
+    if cap_total is not None:                                                            # B6 aggregate terrestrial limit
+        r({CAP.start + i: 1.0 for i in range(n)}, hi=float(cap_total))
     for key, k in (("cost_musd", "cost"), ("ghg_tco2e", "ghg"), ("water_ml", "water")):
         if key in eps:
             v = vectors[k]
@@ -149,10 +136,10 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
     solve_s = time.perf_counter() - solve_start
     setup_s = solve_start - total_start
 
-    ok = res.x is not None and res.status in (0, 1)   # status 1: time limit with an incumbent
+    ok = res.x is not None and res.status in (0, 1)   # 1: time limit with incumbent
     if verbose:
         print(f"  [TDCM] status={res.status} ({res.message}) obj={res.fun if ok else None}")
-    
+
     out = {
         "success": ok,
         "status": res.status,
@@ -185,6 +172,8 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
     x[SV] = np.round(x[SV])
     cap, e, w, g, s = x[CAP], x[E], x[W], x[G], x[SV]
     total = float(cap.sum())
+    # PV cost per MW of each site [$M/MW]
+    unit_cost = c_cost[CAP] + c_cost[E] * mwh_per_mw + c_cost[W] * water_ml_per_mwh * mwh_per_mw
     out["objectives"] = {
         "financial_cost_musd": float(c_cost @ x),
         "cost_with_carbon_price_musd": float(c_cost_carbon @ x),
@@ -206,19 +195,25 @@ def build_and_solve_tdcm(inst, scalars=None, *, objective="cost", epsilon_constr
         "E_total_MWh": float(e.sum()),
         "active_sites": [D[i]["id"] for i in range(n) if s[i] > 0.5 and cap[i] > 1e-6],
         "site_detail": {D[i]["id"]: {"Cap_MW": float(cap[i]), "PUE": float(pue[i]), "E_MWh": float(e[i]),
-                                     "W_ML": float(w[i]), "Gamma_t": float(g[i])}
+                                     "W_ML": float(w[i]), "Gamma_t": float(g[i]),
+                                     "unit_cost_musd_per_mw": float(unit_cost[i])}
                         for i in range(n) if s[i] > 0.5},
     })
-   
+    used = [i for i in range(n) if cap[i] > 1e-6]
+    # c'_T: cost per MW of the most expensive site in use [$M/MW]
+    out["marginal_cost_musd_per_mw"] = float(max(unit_cost[i] for i in used)) if used else None
+
     assert np.isclose(total, target_mw)
     capmax = np.array([float(d["CAPmax_d"]) for d in D])
     assert np.all(cap <= capmax * s + 1e-6)                                # capacity only at active sites
-    assert np.all(cap[ws >= S["water_stress_threshold"]] <= 1e-9)          # water-stressed regions excluded
+    assert np.all(cap[~admissible] <= 1e-9)                                # water-stressed and restricted regions excluded
+    assert cap_total is None or total <= float(cap_total) + 1e-6           # aggregate terrestrial limit
     assert np.allclose(e, mwh_per_mw * cap, rtol=1e-7, atol=1e-6)          # E = PUE x 8760 x Cap
     assert np.allclose(w, water_ml_per_mwh * e, rtol=1e-7, atol=1e-6)      # W = alpha x E
     assert np.allclose(g, gamma * e, rtol=1e-7, atol=1e-6)                 # G = gamma x E
     parts = sum(out[k] for k in ("Z_hardware", "Z_land", "Z_energy", "Z_water",
                                  "Z_infra_capex", "Z_infra_maintenance", "Z_ewaste"))
     assert np.isclose(parts, out["objectives"]["financial_cost_musd"], rtol=1e-9, atol=1e-6)
+    assert np.isclose(float(unit_cost @ cap), out["objectives"]["financial_cost_musd"], rtol=1e-9, atol=1e-6)
     out["total_s"] = time.perf_counter() - total_start
     return out

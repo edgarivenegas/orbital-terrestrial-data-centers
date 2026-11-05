@@ -1,17 +1,7 @@
 """
-data.py -- the input layer.
-
-Reads data/Parameter_Traceability_Workbook.xlsx, where every input is stored as
-published, and computes every derived quantity used by the models: costs per
-MW from the Epoch AI 1 GW cost breakdown, hub electricity prices from the EIA
-trade records, eGRID renewable shares, site cooling water, land cost per MW,
-compute mass per MW, eclipse storage and effective specific mass, non-compute spacecraft
-and e-waste costs (terrestrial IT), conventional launch emissions, black-carbon screening inputs, Starship deluge water, the delta-v cost
-rate, discount factors, and deployable capacity per cadence tier. make_run
-builds the instance for one capacity, module mass and scenario.
-
-It also holds the single results file (results/results.xlsx): every phase
-saves its tables there with save_table and reads them back with load_table.
+data.py -- inputs. Reads data/Parameter_Traceability_Workbook.xlsx, derives every
+model coefficient, builds runs (make_run) and reads/writes results/results.xlsx
+(save_table, load_table).
 """
 from __future__ import annotations
 
@@ -30,7 +20,6 @@ DATA_DIR = ROOT / "data"
 WB_PATH = Path(os.environ.get("TRACEABILITY_WORKBOOK", DATA_DIR / "Parameter_Traceability_Workbook.xlsx"))
 RESULTS_DIR = ROOT / "results"
 RESULTS_FILE = RESULTS_DIR / "results.xlsx"
-# Unit conversions: the only place they are defined (odcm, tdcm, lca and sensitivity import them).
 HOURS_PER_YEAR = 8760.0
 S_PER_H = 3600.0
 LB_PER_T = 2204.62262          # pounds per metric tonne
@@ -54,7 +43,6 @@ HEADER_ROWS = {"ODCM_Module_MassModel": 3}
 wb = openpyxl.load_workbook(WB_PATH, data_only=True)
 
 
-# Workbook readers
 def _blank(x: Any) -> bool:
     return x is None or (isinstance(x, str) and not x.strip())
 
@@ -83,8 +71,7 @@ def _bool(x: Any, field: str) -> bool:
 
 
 def _records(sheet: str) -> list[dict[str, Any]]:
-    """Rows of a sheet as dicts keyed by its header row (row 2 unless set);
-    the table ends at the first blank row (notes follow it)."""
+    """Rows of a sheet as dicts keyed by its header row; stops at the first blank row."""
     ws = wb[sheet]
     hr = HEADER_ROWS.get(sheet, 2)
     headers = [None if _blank(c.value) else str(c.value).strip() for c in ws[hr]]
@@ -109,9 +96,6 @@ def _median(values) -> float:
     return float(statistics.median(values))
 
 
-# --------------------------------------------------------------------------
-# Scalars as published, then derived quantities
-# --------------------------------------------------------------------------
 SCALARS: dict[str, float] = {}
 SCALAR_META: dict[str, dict] = {}
 for _r in _records("Scalars"):
@@ -154,8 +138,7 @@ def noncompute_cost_estimates() -> list[dict]:
 
 
 def ewaste_usd_per_t() -> dict:
-    """E-waste treatment cost per tonne: gross (base), net of recovered
-    materials (low), and the California regulated payment (high)."""
+    """E-waste treatment cost [$/t]: gross (base), net of recovery (low), California payment (high)."""
     s = SCALARS
     mass_t = s["ewaste_recycled_mt"] * T_PER_MT
     gross = s["ewaste_treatment_cost_busd"] * USD_PER_BUSD / mass_t
@@ -164,9 +147,7 @@ def ewaste_usd_per_t() -> dict:
 
 
 def set_embodied(s: dict, itload_t_per_mw: float) -> None:
-    """Embodied carbon per MW from the IT-load value (ICEF/ADW): IT hardware
-    (less the cooling share) at every refresh, and the building once (cooling
-    plant plus construction at a share of the hardware carbon)."""
+    """Embodied carbon per MW: IT hardware at every refresh, the building once."""
     s["gamma_embodied_it"] = itload_t_per_mw * (1 - s["embodied_cooling_share"])
     s["gamma_embodied_structure"] = (s["embodied_cooling_share"] * itload_t_per_mw
                                      + s["construction_share_of_hardware"] * s["gamma_embodied_it"] * s["refresh_cycles"])
@@ -177,15 +158,13 @@ def _derive(s: dict) -> None:
     r = s["discount_r"]
     life = s["REFRESH_YEARS"]
     s["T_horizon"] = s["refresh_cycles"] * life
-    # Epoch AI 1 GW cost breakdown -> capital and maintenance per MW
+    # Epoch AI 1 GW breakdown -> $M per MW
     s["C_IT_ODCM"] = s["epoch_servers_musd_per_gw_yr"] / crf(r, life) / MW_PER_GW            # $M/MW
     s["C_IT_TDCM"] = (s["epoch_servers_musd_per_gw_yr"] + s["epoch_network_musd_per_gw_yr"]) / crf(r, life) / MW_PER_GW
     s["IC_PER_MW"] = s["epoch_facility_musd_per_gw_yr"] / crf(r, s["epoch_facility_life_yr"]) / MW_PER_GW
     s["MC_PER_MW"] = (s["epoch_opex_musd_per_gw_yr"] - s["epoch_energy_musd_per_gw_yr"]) / MW_PER_GW  # $M/MW-yr
     s["epoch_capex_check_busd"] = (s["C_IT_TDCM"] + s["IC_PER_MW"]) * MW_PER_GW / MUSD_PER_BUSD   # $B per GW
     # prices and escalation
-    # Water price at the base year: the 2016 AWWA volume charge per kgal, in $/m3,
-    # grown at the observed nominal growth of U.S. water bills.
     bill_growth = (1 + s["water_bill_growth_pct"] / 100) ** (1 / s["water_bill_years"]) - 1
     s["c_w_usd_per_m3"] = (s["water_rate_usd_per_kgal"] / (KGAL_L / L_PER_M3)
                            * (1 + bill_growth) ** (s["price_base_year"] - s["water_rate_year"]))
@@ -215,9 +194,6 @@ def _derive(s: dict) -> None:
 _derive(SCALARS)
 
 
-# --------------------------------------------------------------------------
-# Discounting
-# --------------------------------------------------------------------------
 def refresh_count(T: float, refresh_years: float) -> int:
     """Physical build/launch events over the horizon (undiscounted)."""
     return math.ceil(T / refresh_years)
@@ -243,7 +219,7 @@ def eol_multiplier(T: float, refresh_years: float, r: float) -> float:
     return sum((1 + r) ** -y for y in retire_years(T, refresh_years))
 
 
-# Event timing: builds at 0, T_R, ..., retirements at T_R, ..., T (one terminal disposal at the horizon).
+# Builds at 0, T_R, ...; retirements at T_R, ..., T.
 assert build_years(SCALARS["T_horizon"], SCALARS["REFRESH_YEARS"])[-1] + SCALARS["REFRESH_YEARS"] == SCALARS["T_horizon"]
 assert retire_years(SCALARS["T_horizon"], SCALARS["REFRESH_YEARS"])[-1] == SCALARS["T_horizon"]
 
@@ -261,8 +237,7 @@ def escalated_annuity(scalars: dict, growth: float, growth_years: float) -> floa
 
 
 def carbon_price_factors(scalars: dict) -> tuple[float, float]:
-    """PV factors of a carbon price growing at carbon_price_growth: annual
-    emissions and emissions at each build/launch event."""
+    """PV factors of the growing carbon price: (annual emissions, emissions at each build)."""
     g, r = scalars["carbon_price_growth"], scalars["discount_r"]
     T, N = int(round(scalars["T_horizon"])), scalars["REFRESH_YEARS"]
     n_ev = refresh_count(scalars["T_horizon"], N)
@@ -270,9 +245,6 @@ def carbon_price_factors(scalars: dict) -> tuple[float, float]:
             sum(((1 + g) / (1 + r)) ** (k * N) for k in range(n_ev)))
 
 
-# --------------------------------------------------------------------------
-# Orbital physics
-# --------------------------------------------------------------------------
 def eclipse_fraction(alt_km: float | None = None) -> float:
     """Longest eclipse as a fraction of a circular orbit (beta = 0)."""
     re_ = SCALARS["r_earth_km"]
@@ -321,8 +293,7 @@ def effective_mass_per_mw(scalars: dict | None = None) -> float:
 
 
 def scaled_mass_per_mw(sigma: float, scale: float, scalars: dict | None = None) -> float:
-    """Specific mass with the non-compute mass (structure, arrays, radiators,
-    batteries, propulsion) scaled by `scale`; compute mass per MW is fixed."""
+    """Specific mass [t/MW] with the non-compute mass scaled by `scale`."""
     mu = (SCALARS if scalars is None else scalars)["compute_mass_t_per_mw"]
     return mu + scale * (sigma - mu)
 
@@ -340,9 +311,6 @@ def modules_per_launch(payload_kg: float, module_mass_t: float) -> int:
     return int(payload_kg // (module_mass_t * KG_PER_T))
 
 
-# --------------------------------------------------------------------------
-# Launch vehicles
-# --------------------------------------------------------------------------
 def _vehicles() -> dict:
     rows = _ids("ODCM_LaunchVehicles", "Vehicle_ID", "V")
     star = next(r for r in rows if r["Vehicle_ID"] == "V03")
@@ -352,7 +320,7 @@ def _vehicles() -> dict:
         vid = str(r["Vehicle_ID"]).strip()
         payload = _num(r["payload_kg"], f"{vid}.payload_kg")
         price = _opt_num(r.get("price_musd"))
-        if r.get("stage1_production_tco2e") is not None:   # Ohs et al. components (Starship)
+        if r.get("stage1_production_tco2e") is not None:   # Ohs et al. (Starship)
             low = float(r["fuel_mass_kg"]) * float(r["co2_per_kg_fuel"]) / KG_PER_T          # tCO2
             base = low + (float(r["stage1_production_tco2e"]) + float(r["stage2_production_tco2e"])) / float(r["reuse_flights"])
             high = base + float(r["reentry_kgco2e_per_kg"]) * payload / KG_PER_T
@@ -383,8 +351,7 @@ def modules_per_starship(module_mass_t: float) -> int:
 
 
 def _dv_cost_rate(s: dict) -> float:
-    """pi_dv [$M per km/s for the base-specific-mass reference module]:
-    propellant m_ref dv / v_e priced at the delivered Starship $/kg."""
+    """pi_dv [$M per km/s] for the reference module: propellant m_ref dv / v_e at the Starship $/kg."""
     v_e = s["g0_m_s2"] * s["transfer_isp_s"] / M_PER_KM                       # km/s
     return MASS_PER_MW_TONS * KG_PER_T * STARSHIP_USD_PER_KG / v_e / USD_PER_MUSD
 
@@ -399,27 +366,23 @@ def noncompute_cost_musd(module_mass_t: float, scalars: dict | None = None) -> f
     return s["noncompute_usd_per_kg"] * max(0.0, module_mass_t - s["compute_mass_t_per_mw"] * mw) * KG_PER_T / USD_PER_MUSD
 
 
+MAIN_TIER = 1
+
+
 def cadence_tiers() -> list[tuple[float, str]]:
     s = SCALARS
-    return [(s["starship_approved_launches_per_yr"], "Authorized U.S. Starship cadence"),
-            (s["cadence_threshold"], "Illustrative intermediate rate"),
-            (s["starship_target_launches_2028"], "SpaceX target (2028)"),
-            (s["starship_target_launches_2029"], "SpaceX target (2029)"),
+    return [(s["starship_approved_launches_per_yr"], "Authorized U.S. Starship cadence (2026)"),
+            (s["starship_launches_2030_forecast"], "Analyst forecast (2030, main)"),
             (s["starship_target_launches_2030"], "SpaceX target (2030)")]
 
 
 def deployable_gw(launches_per_yr: float, sigma: float, module_mass_t: float = DEFAULT_MODULE_MASS_T) -> float:
-    """Orbital IT capacity [GW] a launch rate can deploy and keep refreshed:
-    launches/yr x refresh period x modules per launch x MW per module."""
+    """Orbital IT capacity [GW] a launch rate can deploy and keep refreshed."""
     return launches_per_yr * SCALARS["REFRESH_YEARS"] * modules_per_starship(module_mass_t) * module_mass_t / sigma / MW_PER_GW
 
 
-# --------------------------------------------------------------------------
-# Terrestrial sites
-# --------------------------------------------------------------------------
 def hub_prices_usd_per_mwh() -> dict:
-    """Volume-weighted average price of each hub (sheet TDCM_HubTrades);
-    'All hubs' is the mean of the hub averages."""
+    """Volume-weighted price of each hub [$/MWh]; 'All hubs' is their mean."""
     pv, vol = {}, {}
     for r in _records("TDCM_HubTrades"):
         h, p, v = r.get("Price hub"), r.get("Wtd avg price $/MWh"), r.get("Daily volume MWh")
@@ -432,8 +395,7 @@ def hub_prices_usd_per_mwh() -> dict:
 
 
 def land_price_by_state() -> dict:
-    """Median sale price [$M/acre] per state (sheet TDCM_LandDeals); 'other'
-    is the median across states with reported sales."""
+    """Median land sale price [$M/acre] per state; 'other' is the median across states."""
     by_state = {}
     for r in _records("TDCM_LandDeals"):
         if r.get("State"):
@@ -491,9 +453,6 @@ def _sites() -> list[dict]:
 tdcm_sites_base = _sites()
 
 
-# --------------------------------------------------------------------------
-# ODCM network tables
-# --------------------------------------------------------------------------
 def _parse_range(value: str) -> tuple[float, float]:
     nums = sorted(map(float, re.findall(r"\d+(?:\.\d+)?", str(value))))
     if len(nums) != 2:
@@ -556,9 +515,6 @@ def build_launch_options(instance: str, module_mass_t: float) -> list[dict]:
     return out
 
 
-# --------------------------------------------------------------------------
-# Instances, cases, scenarios, uncertain inputs, LCA parameters
-# --------------------------------------------------------------------------
 CASE_STUDY = {re.sub(r"[^a-z0-9]+", "", str(r["Case Study"]).lower()):
               {"name": str(r["Case Study"]), "target_mw": float(r["Target MW"]), "enabled": _bool(r["Enabled"], "Enabled")}
               for r in _records("Case_study") if r.get("Case Study")}
@@ -596,8 +552,7 @@ LCA_PARAMS = {str(r["Key"]).strip(): {"value": float(r["Value"]), "low": _opt_nu
               for r in _records("LCA_Parameters") if r.get("Key") and r.get("Value") is not None}
 
 
-# Black-carbon indices published per kg of propellant (fuel plus oxidizer) are put on the model's
-# per-kg-fuel basis with the Starship propellant load of Ohs et al. (2025): (LOX + CH4) / CH4.
+# BC indices per kg propellant -> per kg fuel: Starship (LOX + CH4) / CH4 (Ohs et al. 2025).
 METHANE_PROPELLANT_PER_FUEL = ((LCA_PARAMS["starship_lox_mass_t"]["value"] * KG_PER_T + STARSHIP["fuel_mass_kg"])
                                / STARSHIP["fuel_mass_kg"])
 LCA_PARAMS["bc_ei_methane_esa"]["propellant_basis"] = LCA_PARAMS["bc_ei_methane_esa"]["value"]
@@ -606,21 +561,19 @@ LCA_PARAMS["bc_ei_methane_esa"]["unit"] = "kg BC/kg fuel"
 _bc_high_prop = LCA_PARAMS["bc_methane_to_kerosene_ratio"]["value"] * LCA_PARAMS["bc_ei_kerosene"]["value"]
 LCA_PARAMS["bc_ei_methane"]["high_propellant_basis"] = _bc_high_prop
 LCA_PARAMS["bc_ei_methane"]["high"] = _bc_high_prop * METHANE_PROPELLANT_PER_FUEL
-# Kerosene index: published per kg propellant, converted with the Merlin 1D mixture ratio (1 + O/F).
+# Kerosene: per kg propellant -> per kg fuel with the Merlin 1D mixture ratio (1 + O/F).
 KEROSENE_PROPELLANT_PER_FUEL = 1.0 + LCA_PARAMS["merlin_mixture_ratio"]["value"]
 _k = LCA_PARAMS["bc_ei_kerosene"]
 _k["propellant_basis"] = {s: _k[s] for s in ("value", "low", "high")}
 for _s in ("value", "low", "high"):
     _k[_s] *= KEROSENE_PROPELLANT_PER_FUEL
 _k["unit"] = "kg BC/kg fuel"
-# Every black-carbon index used in a per-kg-fuel calculation must be on that basis.
 for _key in ("bc_ei_kerosene", "bc_ei_methane", "bc_ei_methane_esa", "bc_ei_methane_flare_median"):
     assert LCA_PARAMS[_key]["unit"] == "kg BC/kg fuel", f"{_key} is not on a per-kg-fuel basis"
 
 
 def space_power_cases() -> dict:
-    """NASA space solar power intensity [gCO2e/kWh]: RD2 excluding launch
-    (base), RD1 excluding launch (low), RD2 including launch (high)."""
+    """Space solar power intensity [gCO2e/kWh]: base (RD2), low (RD1), high (RD2 with launch)."""
     p = {k: v["value"] for k, v in LCA_PARAMS.items()}
     return {"base": p["sbsp_rd2_g_per_kwh"] * (1 - p["sbsp_rd2_launch_share"]),
             "low": p["sbsp_rd1_g_per_kwh"] * (1 - p["sbsp_rd1_launch_share"]),
@@ -632,8 +585,7 @@ LCA_PARAMS["space_power_g_per_kwh"] = {"value": space_power_cases()["base"], "lo
 
 
 def launch_site_water_stress(state: str) -> float:
-    """Aqueduct baseline water-stress score of a launch state: LCA_Parameters
-    ws_<state>, else the TDCM_Sites score of a region in that state."""
+    """Aqueduct water-stress score of a launch state."""
     key = f"ws_{state.lower()}"
     if key in LCA_PARAMS:
         return LCA_PARAMS[key]["value"]
@@ -649,19 +601,14 @@ CONTEXT = {str(r["Macro"]).strip(): {"value": float(r["Value"]), "decimals": int
 
 
 def orbital_manufacturing_t_per_mw(scalars: dict | None = None, lca: dict | None = None, mass_scale: float = 1.0) -> dict:
-    """Manufacturing GHG of one module build [tCO2e per MW of IT] by
-    component, shared by odcm.py and lca.py."""
+    """Manufacturing GHG of one module build [tCO2e per MW] by component."""
     s = SCALARS if scalars is None else scalars
     p = {k: v["value"] for k, v in LCA_PARAMS.items()} if lca is None else lca
     return {
         "it": s["gamma_embodied_it"],
         "battery": eclipse_hours(s) * KW_PER_MW / s["battery_dod"] * p["ef_battery"] / KG_PER_T,   # kWh/MW x kgCO2e/kWh -> t
-        # Space power system per kWh delivered to IT, scaled up for the array area that
-        # recharges the eclipse batteries (arrays sized at 1 / (1 - eclipse fraction)).
         "power": p["space_power_g_per_kwh"] * HOURS_PER_YEAR * s["REFRESH_YEARS"] * KW_PER_MW / (G_PER_KG * KG_PER_T)
                  * (1.0 / (1.0 - eclipse_fraction(s["eclipse_ref_alt_km"])) if float(s["eclipse_storage"]) else 1.0),
-        # Structure, radiators and avionics: base specific mass less arrays and compute hardware
-        # (compute is counted under "it"); mass_scale scales the non-compute mass.
         "structure": (MASS_PER_MW_TONS - s["array_specific_mass_t_per_mw"] - s["compute_mass_t_per_mw"]) * mass_scale * p["ef_aluminium"],
     }
 
@@ -684,12 +631,6 @@ def get_instance(name: str = "base", *, module_mass_t: float | None = None) -> d
     }
 
 
-# --------------------------------------------------------------------------
-# Runs: an instance for a capacity target, module mass and scenario.
-# Scenarios are applied as deviations from S1; large targets replicate the
-# Earth-side supply nodes (never binding), and terrestrial site capacity
-# comes from interconnection-queue data.
-# --------------------------------------------------------------------------
 BASE_SCENARIO = next(iter(SCENARIOS))
 _S1 = SCENARIOS[BASE_SCENARIO]
 ENABLED_CASES = {k: v for k, v in CASE_STUDY.items() if v["enabled"]}
@@ -708,7 +649,12 @@ def required_instance(name: str) -> str:
 
 
 def scenario_target_mw(name: str) -> float:
-    return float(SCENARIOS[name]["target_mw"])
+    sc = SCENARIOS[name]
+    if "target_headroom_multiple" in sc:
+        inst, s = make_run(instance_id=required_instance(name), module_mass_t=DEFAULT_MODULE_MASS_T, target_mw=1.0,
+                           scenario_name=name)
+        return float(sc["target_headroom_multiple"]) * terrestrial_headroom_mw(inst, s)
+    return float(sc["target_mw"])
 
 
 def _launch_options(inst):
@@ -717,21 +663,69 @@ def _launch_options(inst):
 
 
 def scale_launch_price(inst: dict, scalars: dict, factor: float) -> None:
-    """Scale the Starship price per flight, and the delta-v cost rate, which
-    prices transfer propellant at the delivered Starship $/kg. Other vehicles
-    keep their published prices."""
+    """Scale the Starship price per flight and the delta-v cost rate; other vehicles keep their prices."""
     for o in _launch_options(inst):
         if o["vehicle_id"] == STARSHIP["id"] and o["vc_v"] is not None:
             o["vc_v"] *= factor
     scalars["pi_dv"] *= factor
 
 
+SCARCITY_KEYS = ("terrestrial_cap_share", "terrestrial_cap_mw", "water_stress_threshold", "water_stress_2050",
+                 "queue_completion_rate", "restricted_sites")
+
+
+def _site_ids(value) -> list[str]:
+    """Site IDs from a workbook cell such as 'D01, D05; D14' (blank or 'none' = no sites)."""
+    ids = [x for x in re.split(r"[,;\s]+", str(value or "").strip()) if x and x.lower() != "none"]
+    unknown = set(ids) - {s["id"] for s in tdcm_sites_base}
+    if unknown:
+        raise ValueError(f"restricted_sites names unknown TDCM sites: {sorted(unknown)}")
+    return ids
+
+
+def screening_water_stress(site: dict, scalars: dict) -> float:
+    """Water-stress score used for exclusion (worse of baseline and 2050 when water_stress_2050 = 1)."""
+    if float(scalars.get("water_stress_2050", 0.0)):
+        return max(float(site["WS"]), float(site["WS_2050"]))
+    return float(site["WS"])
+
+
+def site_admissible(site: dict, scalars: dict) -> bool:
+    """True unless the site is water-stressed or in a region with a local restriction."""
+    return screening_water_stress(site, scalars) < float(scalars["water_stress_threshold"]) and not site.get("restricted", False)
+
+
+def terrestrial_headroom_mw(inst: dict, scalars: dict | None = None) -> float:
+    """Terrestrial headroom K_T [MW]: admissible queue capacity, capped by any aggregate limit."""
+    s = inst["scalars"] if scalars is None else scalars
+    h = sum(float(d["CAPmax_d"]) for d in inst["tdcm_sites"] if site_admissible(d, s))
+    cap = inst.get("terrestrial_cap_mw")
+    return h if cap is None else min(h, float(cap))
+
+
+def min_orbital_share(inst: dict, scalars: dict | None = None) -> float:
+    """nu_min: 0 within the headroom, 1 - K_T / target above it."""
+    return max(0.0, 1.0 - terrestrial_headroom_mw(inst, scalars) / float(inst["target_mw"]))
+
+
+def is_scarcity_scenario(name: str) -> bool:
+    return any(k in scenario_diff(name) for k in SCARCITY_KEYS)
+
+
 def apply_changes(inst: dict, scalars: dict, diff: dict) -> tuple[dict, dict]:
     """Apply a dict of scenario keys to one run."""
     inst, s = deepcopy(inst), dict(scalars)
-    for key in ("c_gamma", "carbon_price_in_cost", "electricity_price_escalation"):
+    for key in ("c_gamma", "carbon_price_in_cost", "electricity_price_escalation",
+                "water_stress_threshold", "water_stress_2050", "queue_completion_rate"):
         if key in diff:
             s[key] = float(diff[key])
+    if "restricted_sites" in diff:                # regions with active local data center restrictions
+        ids = set(_site_ids(diff["restricted_sites"]))
+        for site in inst["tdcm_sites"]:
+            if site["id"] in ids:
+                site["restricted"] = True
+    if "terrestrial_cap_mw" in diff:              # aggregate limit on terrestrial capacity
+        inst["terrestrial_cap_mw"] = float(diff["terrestrial_cap_mw"])
     if "launch_usd_per_kg" in diff:
         scale_launch_price(inst, s, float(diff["launch_usd_per_kg"]) / STARSHIP_USD_PER_KG)
     if "eclipse_storage" in diff:                 # dawn-dusk orbit: no eclipse batteries or array oversizing
@@ -757,8 +751,7 @@ def apply_changes(inst: dict, scalars: dict, diff: dict) -> tuple[dict, dict]:
 
 
 def _supply_scale(inst: dict, target_mw: float) -> float:
-    """Replication factor of the Earth-side supply and integration nodes so
-    their capacities never bind (headroom from the workbook)."""
+    """Replication factor of the Earth-side supply nodes so they never bind."""
     per_event = SCALARS["T_horizon"] / refresh_count(SCALARS["T_horizon"], SCALARS["REFRESH_YEARS"])
     supply_mw = per_event * min(sum(m["S_m"] for m in inst["manufacturers"]) / inst["k_bom"],
                                 sum(f["CF_f"] for f in inst["factories"]))
@@ -787,17 +780,23 @@ def _scale_to_target(inst: dict, scalars: dict, target_mw: float) -> tuple[dict,
 
 def make_run(*, instance_id: str = "I1", module_mass_t: float, target_mw: float,
              scenario_name: str | None = None, changes: dict | None = None) -> tuple[dict, dict]:
-    """Instance and scalars for one solve: scenario (or explicit changes)
-    applied first, then scaled to the target."""
+    """Instance and scalars for one solve: scenario changes applied, then scaled to the target."""
     inst = get_instance("scaled" if instance_id == "I2" else "base", module_mass_t=module_mass_t)
     diff = dict(scenario_diff(scenario_name) if scenario_name else {}, **(changes or {}))
+    if "terrestrial_cap_share" in diff:
+        ref_mw = scenario_target_mw(scenario_name) if scenario_name and "terrestrial_cap_share" in scenario_diff(scenario_name) \
+            else float(target_mw)
+        diff.setdefault("terrestrial_cap_mw", float(diff.pop("terrestrial_cap_share")) * ref_mw)
     inst, s = apply_changes(inst, inst["scalars"], diff)
     return _scale_to_target(inst, s, target_mw)
 
 
-# --------------------------------------------------------------------------
-# The results file: one workbook, one sheet per table
-# --------------------------------------------------------------------------
+# S1-S7 cost and technology scenarios; S8-S13 terrestrial scarcity
+CORE_SCENARIOS = [n for n in SCENARIOS if not is_scarcity_scenario(n)]
+SCARCITY_SCENARIOS = [n for n in SCENARIOS if is_scarcity_scenario(n)]
+TECH_SCENARIO = CORE_SCENARIOS[-1]   # S7
+
+
 def _cell(v):
     if isinstance(v, (list, tuple, set)):
         return ", ".join(map(str, v))
@@ -832,7 +831,7 @@ def save_table(name: str, rows: list[dict], *, description: str | None = None) -
     ws.freeze_panes = ws.cell(start + 1, 1)
     order = ["Summary", "Cost_by_scale", "Scenarios", "Bounds", "Thresholds", "Parity_map", "Uncertainty", "MC_samples",
              "Frontiers", "Portfolios", "Size_sweep", "Cadence", "LCA", "LCA_cases", "LCA_thresholds", "LCA_sensitivity",
-             "LCA_bc_vehicles", "LCA_bc_optimization", "Inputs", "Run_info"]
+             "LCA_bc_vehicles", "LCA_bc_optimization", "Headroom", "Scarcity_sweep", "Inputs", "Run_info"]
     book._sheets.sort(key=lambda s: order.index(s.title) if s.title in order else len(order))
     book.save(RESULTS_FILE)
 

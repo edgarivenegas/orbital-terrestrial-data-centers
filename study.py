@@ -1,19 +1,12 @@
 """
-study.py -- runs the whole study and writes every output.
+study.py -- runs every phase and writes results/results.xlsx and the figures.
 
-    python study.py            all phases (under ten minutes on two cores)
-    python study.py --report   rebuild Summary, Inputs, Cadence, and figures from results/results.xlsx
+    python study.py            all phases
+    python study.py --report   rebuild Summary, Inputs, Cadence and figures from results.xlsx
 
-Phases:
-  1. Cost by scale: both models at every capacity and module mass.
-  2. Scenarios S1-S7.
-  3. Size sweep: random capacities against launch-cadence tiers.
-  4. Mixed portfolios and frontiers (multiobjective.py).
-  5. Bounds, break-even, parity map, Monte Carlo (sensitivity.py).
-  6. Life-cycle assessment (lca.py).
-  7. Report: Summary, Cadence and Inputs sheets, and every figure (figure.py).
-
-All results go to one file, results/results.xlsx; its Summary sheet lists every number quoted in the manuscript with its meaning.
+Phases: 1 cost by scale; 2 scenarios S1-S13; 3 size sweep; 4 portfolios (multiobjective.py);
+5 uncertainty (sensitivity.py); 6 LCA (lca.py); 7 terrestrial scarcity (scarcity.py); 8 report.
+The Summary sheet lists every number quoted in the manuscript.
 """
 from __future__ import annotations
 import math
@@ -29,12 +22,12 @@ from figures import ODCM_PARTS, TDCM_PARTS
 from odcm import build_and_solve_odcm
 from tdcm import build_and_solve_tdcm
 
-GAP_ODCM, GAP_TDCM = 1e-6, 1e-7          
-SWEEP_SEED = 42                         
+GAP_ODCM, GAP_TDCM = 1e-6, 1e-7
+SWEEP_SEED = 42
 SWEEP_SIZES = int(data.SCALARS["sweep_sizes"])
 SWEEP_MIN_MW, SWEEP_MAX_MW = data.SCALARS["sweep_min_mw"], data.SCALARS["sweep_max_mw"]
 SIGMA = data.effective_mass_per_mw()
-S7 = list(data.SCENARIOS)[-1]
+S7 = data.TECH_SCENARIO
 
 
 def timed(name, func):
@@ -45,7 +38,6 @@ def timed(name, func):
     print(f"{name} done in {dt:.2f} s")
     return result, dt
 
-# Phases 1-3
 def solve_pair(inst, sc):
     o = build_and_solve_odcm(inst, sc, verbose=False, mip_rel_gap=GAP_ODCM)
     t = build_and_solve_tdcm(inst, sc, verbose=False, mip_rel_gap=GAP_TDCM)
@@ -113,15 +105,34 @@ def run_scales():
 
 
 def run_scenarios():
+    """Every scenario at the default module mass; above the headroom the TDCM column is the cheapest feasible portfolio."""
+    import scarcity
     rows = []
     for name in data.SCENARIOS:
         inst, sc = data.make_run(instance_id=data.required_instance(name), module_mass_t=data.DEFAULT_MODULE_MASS_T,
                               target_mw=data.scenario_target_mw(name), scenario_name=name)
-        r = solve_pair(inst, sc)
-        rows.append({"scenario": name, **{k: r[k] for k in ("target_mw", "odcm_cost_musd", "tdcm_cost_musd", "ratio",
-                                                              "odcm_launch_vehicle_musd", "tdcm_sites")}})
-        print(f"  {name:<30} ratio {r['ratio']:.3f}")
-    save_table("Scenarios", rows, description="Scenarios S1-S7 at the default module mass (cost-optimal designs)")
+        headroom = data.terrestrial_headroom_mw(inst, sc)
+        extra = {"regions_admissible": sum(data.site_admissible(d, sc) for d in inst["tdcm_sites"]), "headroom_mw": headroom,
+                 "min_orbital_share": data.min_orbital_share(inst, sc)}
+        if headroom >= inst["target_mw"] - 1e-6:
+            r = solve_pair(inst, sc)
+            row = {"scenario": name, **{k: r[k] for k in ("target_mw", "odcm_cost_musd", "tdcm_cost_musd", "ratio",
+                                                           "odcm_launch_vehicle_musd", "tdcm_sites")},
+                   "tdcm_basis": "terrestrial only"}
+        else:
+            o = build_and_solve_odcm(inst, sc, verbose=False, mip_rel_gap=GAP_ODCM)
+            if not o["success"]:
+                raise RuntimeError(f"ODCM solve failed for {name}: {o['message']}")
+            p = scarcity.portfolio(name, inst["target_mw"])
+            row = {"scenario": name, "target_mw": inst["target_mw"], "odcm_cost_musd": o["objective"],
+                   "tdcm_cost_musd": p["portfolio_cost_musd"], "ratio": o["objective"] / p["portfolio_cost_musd"],
+                   "odcm_launch_vehicle_musd": o["Z_vehicle"], "tdcm_sites": p["terrestrial_sites"],
+                   "tdcm_basis": f"best feasible portfolio: {p['terrestrial_mw']:,.0f} MW terrestrial + {p['orbital_mw']:,.0f} MW orbital"}
+        rows.append({**row, **extra})
+        print(f"  {name:<30} ratio {row['ratio']:.3f}  ({row['tdcm_basis']})")
+    save_table("Scenarios", rows, description="Scenarios S1-S13 at the default module mass (cost-optimal designs). "
+               "S8-S13 change only terrestrial availability; where the target exceeds the terrestrial headroom, "
+               "tdcm_cost_musd is the best feasible portfolio (headroom on the ground, shortfall in orbit)")
     return rows
 
 
@@ -153,8 +164,7 @@ def cadence_rows():
              f"gw_lighter_modules_{data.scaled_mass_per_mw(SIGMA, s7):.0f}_t_per_MW_{m:g}_t": data.deployable_gw(cap, data.scaled_mass_per_mw(SIGMA, s7), m)}
             for cap, lab in data.cadence_tiers()]
 
-# Report: macros, Summary sheet, tables
-M: dict[str, tuple[str, str, str]] = {}        
+M: dict[str, tuple[str, str, str]] = {}
 WORDS = {"0": "Zero", "1": "One", "2": "Two", "3": "Three", "4": "Four", "5": "Five", "6": "Six", "7": "Seven", "8": "Eight", "9": "Nine"}
 def fmt(x, d=0):
     return f"{x:,.{d}f}"
@@ -170,15 +180,14 @@ def put(name, value, d=0, unit="", meaning=""):
         raise ValueError(f"macro names must be letters only: {name}")
     text = value if isinstance(value, str) else (auto(value) if d is None else fmt(value, d))
     if not isinstance(value, str) and text.startswith("-"):
-        text = "\\ensuremath{-}" + text[1:]          # typeset minus sign in text and math
+        text = "\\ensuremath{-}" + text[1:]
     M[name] = (text, unit, meaning)
 
 def word(s: str) -> str:
     return "".join(WORDS.get(c, c) for c in s)
 
 def inputs_rows():
-    """Principal inputs (name, value text, source keys, class). Class: E empirical or published, D derived in code,
-    A reference-design assumption, U uncertainty bound or estimate, S technology or policy scenario."""
+    """Principal inputs (name, value, sources, class E/D/A/U/S) for Appendix Table 12."""
     st = data.STARSHIP
     tiers = data.cadence_tiers()
     sp = data.LCA_PARAMS["space_power_g_per_kwh"]
@@ -190,7 +199,8 @@ def inputs_rows():
         ("Facility capital; maintenance", f"${S['IC_PER_MW']:.2f}M per MW; ${S['MC_PER_MW']:.2f}M per MW-yr", "EpochAI2026", "D"),
         ("Starship price (contract value); design payload", f"${data.STARSHIP_PRICE_MUSD:.1f}M; {data.STARSHIP_PAYLOAD_T:.0f} t", "Voyager2026; SpaceX2026S1", "E"),
         ("Authorized Starship cadence", f"{tiers[0][0]:,.0f} per yr", "FAA2026LC39A; DAF2025SLC37; FAA2025Starbase", "E"),
-        ("Stated Starship cadence targets (2028; 2029; 2030)", "; ".join(f"{c:,.0f}" for c, _ in tiers[2:]) + " per yr", "SpaceX2026Cadence", "S"),
+        ("Starship cadence: 2030 analyst forecast (main); SpaceX 2030 target", f"{tiers[1][0]:,.0f}; {tiers[2][0]:,.0f} per yr",
+         "GS2026Starship; SpaceX2026Cadence", "S"),
         ("Non-compute spacecraft (median of estimates; range)", f"${S['noncompute_usd_per_kg']:,.0f}/kg; ${S['noncompute_low']:,.0f}-{S['noncompute_high']:,.0f}/kg",
          "ArsTechnica2019Starlink; NASA2023OTPSDebris; NewSpaceEconomy2026; StarlinkCost; MotleyFool2024; IDA2023", "U"),
         ("E-waste treatment, terrestrial IT (range)", f"${S['eol_it_usd_per_t']:,.0f}/t; from a net recovery of ${-S['eol_low']:,.0f}/t to ${S['eol_high']:,.0f}/t", "GEM2024; CalRecycle2025", "E"),
@@ -205,7 +215,10 @@ def inputs_rows():
         ("Electricity price", f"{S['price_base_year']:.0f} hub averages", "EIA2026ICE", "D"),
         ("Grid emissions and renewable share; water stress", "eGRID2023 subregions; Aqueduct 4.0 state scores", "EPA2025eGRID; WRI2023", "E"),
         ("On-site WUE (U.S. average)", f"{S['wue_us_average']:.2f} L/kWh", "LBNL2024DC", "E"),
-        ("Site capacity", f"queue x {100 * S['queue_completion_rate']:.0f}%", "LBNL2024Queue; LBNL2025Queue", "D"),
+        ("Site capacity", f"queue x {100 * S['queue_completion_rate']:.0f}% (S11, S13: "
+         f"{100 * data.SCENARIOS[data.SCARCITY_SCENARIOS[-1]]['queue_completion_rate']:.1f}%)", "LBNL2024Queue; LBNL2025Queue", "D"),
+        ("Water-stress exclusion threshold (S9, S10, S13)",
+         f"{S['water_stress_threshold']:.0f} ({data.SCENARIOS[data.SCARCITY_SCENARIOS[-1]]['water_stress_threshold']:.0f})", "WRI2023", "A"),
         ("Land", f"{data.LAND_ACRES_PER_MW:.2f} acre/MW; ${data.LAND_PRICES['other']:.2f}-{max(data.LAND_PRICES.values()):.2f}M/acre",
          "NAHB2026Land; CampusAWS2025; CampusMeta2024; CampusMeta2026; CampusQL2024; CampusVantage2025", "D"),
         ("Water price", f"${S['c_w_usd_per_m3']:.2f}/m3", "EPA2024WaterSense; Bluefield2026", "D"),
@@ -233,7 +246,6 @@ def report():
     o, t = ref["odcm_cost_musd"], ref["tdcm_cost_musd"]
     ratios = [r["ratio"] for r in sc_rows]
 
-    # Design of the comparison
     put("NumScales", len(targets), 0, "", "Capacities compared")
     put("NumMasses", len(masses), 0, "", "Module masses compared")
     put("NumCases", len(sc_rows), 0, "", "Capacity x module-mass cases")
@@ -252,7 +264,6 @@ def report():
     put("RefreshMult", data.refresh_multiplier(S["T_horizon"], n_, r_), 3, "", "PV of one unit spent at every build")
     put("Annuity", data.annuity_factor(S), 3, "", "Annuity factor")
 
-    # cost by scale
     put("RatioMin", min(ratios), 2, "x", "Lowest ODCM/TDCM cost ratio across all cases")
     put("RatioMax", max(ratios), 2, "x", "Highest ODCM/TDCM cost ratio across all cases")
     put("RatioBase", ref["ratio"], 2, "x", "Cost ratio at the base capacity")
@@ -286,7 +297,7 @@ def report():
     put("IntLo", min(r["odcm_integer_vars"] for r in sc_rows), 0), put("IntHi", max(r["odcm_integer_vars"] for r in sc_rows), 0)
     put("BinO", max(r["odcm_binary_vars"] for r in sc_rows), 0)
     put("ConsLo", min(r["odcm_constraints"] for r in sc_rows), 0), put("ConsHi", max(r["odcm_constraints"] for r in sc_rows), 0)
-    
+
     run = load_table("Run_info")[0]
     fallback = machine()
     cpu = run.get("cpu") or fallback["cpu"]
@@ -313,7 +324,6 @@ def report():
     put("MsHi", 1000 * max(r["odcm_solve_s"] for r in sc_rows), 1, "ms", "Maximum ODCM solve time across scale cases")
     put("MsTMax", 1000 * max(r["tdcm_solve_s"] for r in sc_rows), 2, "ms", "Maximum TDCM solve time across scale cases")
 
-    # inputs quoted in the text
     put("SigmaEff", SIGMA, 0, "t/MW", "Effective specific mass with eclipse storage")
     put("ArrayTPerMW", S["array_specific_mass_t_per_mw"], 0, "t/MW")
     mb = data.mass_balance_t_per_mw()
@@ -341,8 +351,8 @@ def report():
     put("GreenLaunchGap", 100 * abs(1 - data.STARSHIP["co2e_per_launch_t_base"] / data.CONTEXT["CtxGreenLaunch"]["value"]), 0, "%")
     put("Approved", data.cadence_tiers()[0][0], 0, "launches/yr")
     put("ExpendableM", S["launch_price_expendable_musd"], 0, "$M")
-    for (cap, _), nm in zip(data.cadence_tiers()[1:], ("Threshold", "TargetEight", "TargetNine", "TargetThirty")):
-        put("Cadence" + nm, cap, 0, "launches/yr")
+    put("CadenceMain", data.cadence_tiers()[1][0], 0, "launches/yr", "Starship launches per year, 2030 analyst forecast (main)")
+    put("CadenceCompany", data.cadence_tiers()[2][0], 0, "launches/yr", "Starship launches per year, SpaceX 2030 target")
     put("ProjKg", S["launch_usd_per_kg_projection"], 0, "$/kg"), put("TargetKg", S["launch_usd_per_kg_target"], 0, "$/kg")
     put("WUE", S["wue_us_average"], 2, "L/kWh"), put("QueuePct", 100 * S["queue_completion_rate"], 0, "%")
     put("QueueGW", sum(v for k, v in data.QUEUE_GW.items() if any(s["queue_region"] == k for s in data.tdcm_sites_base)), 0, "GW",
@@ -375,7 +385,6 @@ def report():
     for k, v in data.CONTEXT.items():
         put(k, v["value"], v["decimals"], v["unit"], v["statement"])
 
-    # --- scenarios and bounds
     for r in scen:
         put("Ratio" + word(r["scenario"].split()[0]), r["ratio"], 2, "x", f"Cost ratio, {r['scenario']}")
     b = {r["case"]: r for r in bounds}
@@ -405,10 +414,9 @@ def report():
     put("NoncomputeAbovePct", 100 * (hi_nc - mo_nc) / (hi_nc - lo_nc), 0, "%", "Triangular probability mass of the non-compute cost above its mode")
     put("NoncomputeRangeFactor", hi_nc / lo_nc, 1, "x", "High-to-low ratio of the non-compute spacecraft cost range")
 
-    # Monte Carlo
     u = {r["metric"]: r for r in unc}
     for key, nm in (("cost_ratio", "MCCost"), ("ghg_ratio", "MCGHG"), ("water_ratio", "MCWater")):
-        dp = 3 if key == "water_ratio" else 2          
+        dp = 3 if key == "water_ratio" else 2
         put(nm + "Pfive", u[key]["p5"], dp, "x", f"Monte Carlo 5th percentile of the {key.replace('_', ' ')}")
         put(nm + "Pninetyfive", u[key]["p95"], dp, "x", f"Monte Carlo 95th percentile of the {key.replace('_', ' ')}")
         put(nm + "Below", 100 * u[key]["share_below_1"], 0, "%", f"Share of samples with {key.replace('_', ' ')} below 1")
@@ -426,7 +434,6 @@ def report():
     for key, nm in (("noncompute_cost", "SpearmanNoncompute"), ("launch_price", "SpearmanLaunch"), ("compute_cost", "SpearmanCompute")):
         put(nm, sp[key], 2, "", f"Spearman correlation of the cost ratio with {data.UNSOURCED_INPUTS[key]['input'].split(' (')[0]}")
 
-    # Pareto Frontiers
     f = {r["case"]: r for r in front}
     put("HVall", 100 * f["Baseline"]["hv_share_added_by_orbital"], 0, "%", "Hypervolume added by orbital capacity, mixed portfolios")
     pure = [r["hv_share_added_by_orbital"] for r in front if r["comparison"] == "pure architectures"]
@@ -434,14 +441,17 @@ def report():
     put("TerrCapPct", 100 * moo.TERRESTRIAL_CAP_SHARE, 0, "%", "Terrestrial capacity limit in the scarce-land case")
     put("SevenID", moo.S7.split()[0])
 
-    # Cadence
     cad = cadence_rows()
     save_table("Cadence", cad, description="Orbital IT capacity (GW) that each launch-cadence tier can deploy and keep refreshed")
     keys = [k for k in cad[0] if k.startswith("gw_")]
     put("GWApprovedDefault", cad[0][keys[0]], 1, "GW", "Capacity sustained by authorized cadence, default modules")
     put("GWApprovedFull", cad[0][keys[1]], 1, "GW", "Capacity sustained by authorized cadence, full payloads")
-    put("GWThousandDefault", cad[2][keys[0]], 1, "GW"), put("GWThousandFull", cad[2][keys[1]], 1, "GW")
-    put("GWThousandLight", cad[2][keys[3]], 0, "GW"), put("GWTargetThirty", cad[4][keys[0]], 0, "GW")
+    mt, ct = cad[data.MAIN_TIER], cad[-1]
+    put("GWMainDefault", mt[keys[0]], 1, "GW", "Capacity sustained by the 2030 forecast cadence, 35 t modules")
+    put("GWMainFull", mt[keys[1]], 1, "GW", "Capacity sustained by the 2030 forecast cadence, full payloads")
+    put("GWMainLight", mt[keys[3]], 0, "GW", "Same, with 30 t/MW modules")
+    put("GWCompanyDefault", ct[keys[0]], 0, "GW", "Capacity sustained by SpaceX's 2030 target, 35 t modules")
+    put("GWCompanyFull", ct[keys[1]], 0, "GW", "Capacity sustained by SpaceX's 2030 target, full payloads")
     put("SigmaLight", data.scaled_mass_per_mw(SIGMA, data.SCENARIOS[S7]["mass_per_mw_scale"]), 0, "t/MW")
     full = masses[-1]
 
@@ -451,10 +461,9 @@ def report():
     tiers = data.cadence_tiers()
     put("SweepN", len(sweep), 0), put("SweepMin", min(r["target_mw"] for r in sweep), 0, "MW")
     put("SweepMax", max(r["target_mw"] for r in sweep), 0, "MW")
-    for (cap, _), nm in zip(tiers[:2], ("Approved", "Threshold")):
+    for (cap, _), nm in zip(tiers[:2], ("Approved", "Main")):
         put(f"Sweep{nm}Full", fit(full, cap), 0, "MW"), put(f"Sweep{nm}Default", fit(mdef, cap), 0, "MW")
 
-    # --- LCA
     lr = {r["design"]: r for r in lca_rows}
     od = next(v for k, v in lr.items() if k.startswith("ODCM"))
     tds = [v for k, v in lr.items() if k.startswith("TDCM")]
@@ -508,15 +517,14 @@ def report():
     for nm, val in zip(("BCzero", "BCflare", "BCesa", "BCfive"), bc.values()):
         put(nm, val, 0, "kgCO2e/MWh")
     fu = od["fu_MWh"]
-    
-    # Each terrestrial design against the cost-optimal orbital design, with its own cost.
+
     pairs = [((od["cost_musd"] - r["cost_musd"]) * data.USD_PER_MUSD,                       # $
               (g(r, "gwp_kg_per_MWh") - g(od, "gwp_kg_per_MWh")) * fu / data.KG_PER_T,         # tCO2e
               (g(r, "water_L_per_MWh") - g(od, "water_L_per_MWh")) * fu / data.L_PER_M3) for r in tds]   # m3
     dg, dw = [p_[1] for p_ in pairs], [p_[2] for p_ in pairs]
     per_t, per_m = [p_[0] / p_[1] for p_ in pairs], [p_[0] / p_[2] for p_ in pairs]
     put("AvoidCOtwoLo", min(dg) / data.T_PER_MT, 1, "MtCO2e"), put("AvoidCOtwoHi", max(dg) / data.T_PER_MT, 1, "MtCO2e")
-    put("AvoidWaterLo", min(dw) / 1e6, 0, "million m3"), put("AvoidWaterHi", max(dw) / 1e6, 0, "million m3")   # m3 -> million m3
+    put("AvoidWaterLo", min(dw) / 1e6, 0, "million m3"), put("AvoidWaterHi", max(dw) / 1e6, 0, "million m3")
     put("CostPerTLo", min(per_t), 0, "$/tCO2e", "Cost per tonne of CO2e avoided, low")
     put("CostPerTHi", max(per_t), 0, "$/tCO2e", "Cost per tonne of CO2e avoided, high")
     put("CostPerMLo", min(per_m), 0, "$/m3", "Cost per m3 of water avoided, low")
@@ -531,11 +539,46 @@ def report():
     put("NumShares", len(shares), 0), put("NumParetoShares", len(pareto_shares), 0)
     put("ShareStepPct", 100 * (shares[1] - shares[0]), 0, "%")
 
+    scarcity_macros()
+
     save_table("Summary", [{"result": k, "value": v[0].replace("~", " ").replace("\\$", "$").replace("\\ensuremath{-}", "-"),
         "unit": v[1], "meaning": v[2]} for k, v in M.items() if v[2] and not k.startswith("Ctx")],
         description="Key study findings for manuscript writing",)
     figures.generate_all()
     print(f"Report: Summary, Inputs, Cadence, and figures written.")
+
+def scarcity_macros():
+    """Section 4.3 and Table 7 values."""
+    head = load_table("Headroom")
+    if not head:
+        return
+    h = {r["scenario"]: r for r in head}
+    base = h[data.BASE_SCENARIO]
+    put("HeadroomBaseGW", base["headroom_mw"] / data.MW_PER_GW, 0, "GW", "Terrestrial headroom, base case")
+    put("MarginalFirst", base["marginal_first_region_musd_per_mw"], 1, "$M/MW", "PV cost per MW of the first region filled (Oregon)")
+    put("MarginalLast", base["marginal_at_headroom_musd_per_mw"], 1, "$M/MW", "PV cost per MW of the last region filled, base case")
+    for name in data.SCARCITY_SCENARIOS:
+        r, sid = h[name], word(name.split()[0])
+        put("Regions" + sid, r["regions_admissible"], 0, "regions", f"Admissible regions, {name}")
+        put("Headroom" + sid + "GW", r["headroom_mw"] / data.MW_PER_GW, 1, "GW", f"Terrestrial headroom, {name}")
+        put("Target" + sid + "GW", r["target_mw"] / data.MW_PER_GW, 1, "GW", f"Target, {name}")
+        put("PortCost" + sid + "B", r["portfolio_cost_musd"] / data.MUSD_PER_BUSD, 0, "$B", f"Cheapest feasible portfolio cost, {name}")
+        put("PortGHG" + sid + "Mt", r["portfolio_ghg_t"] / data.T_PER_MT, 1, "MtCO2e", f"Portfolio conventional GHG, {name}")
+        put("PortWater" + sid + "GL", r["portfolio_water_ml"] / 1e3, 1, "GL", f"Portfolio water, {name}")
+        put("Launches" + sid, r["orbital_launches_per_year"], 0, "launches/yr", f"Starship launches per year for the shortfall, {name}")
+    sh = [r for r in head if r["orbital_mw"] > 0]
+    ps, vs = [r["premium_musd_per_mw"] for r in sh], [r["premium_musd_per_mw_yr"] for r in sh]
+    put("PremiumLo", min(ps), 0, "$M/MW", "Lowest scarcity premium p_s across S8-S13"), put("PremiumHi", max(ps), 0, "$M/MW")
+    put("VstarLo", min(vs), 1, "$M/MW-yr", "Lowest break-even value v* across S8-S13"), put("VstarHi", max(vs), 1, "$M/MW-yr")
+    rent = [S[k] * 12 * data.KW_PER_MW / data.USD_PER_MUSD for k in ("colo_rent_usd_per_kw_month_low", "colo_rent_usd_per_kw_month_high")]
+    put("ColoRentLo", S["colo_rent_usd_per_kw_month_low"], 0, "$/kW-month", "Northern Virginia wholesale rent, CBRE H1 2026, low")
+    put("ColoRentHi", S["colo_rent_usd_per_kw_month_high"], 0, "$/kW-month", "Northern Virginia wholesale rent, CBRE H1 2026, high")
+    put("VstarRentLo", min(vs) / rent[1], 0, "x", "v* relative to rent, low"), put("VstarRentHi", max(vs) / rent[0], 0, "x", "v* relative to rent, high")
+    tiers = data.cadence_tiers()
+    for (cap, lab), nm in zip(tiers, ("Auth", "Main", "Company")):
+        put("Covered" + nm, ", ".join(r["scenario"].split()[0] for r in sh if r["orbital_launches_per_year"] <= cap) or "none",
+            meaning=f"Constrained shortfalls covered by {lab}")
+
 
 def sensitivity_n(unc):
     return next(r["n"] for r in unc if r["metric"] == "cost_ratio")
@@ -556,7 +599,6 @@ def machine() -> dict:
     cpu = platform.processor() or platform.machine() or "unknown CPU"
     mem_gb = None
 
-    # Linux
     if platform.system() == "Linux":
         try:
             cpu = next(
@@ -579,7 +621,6 @@ def machine() -> dict:
         except (OSError, StopIteration, ValueError):
             pass
 
-    # macOS
     elif platform.system() == "Darwin":
         for key in ("machdep.cpu.brand_string", "hw.model"):
             try:
@@ -606,7 +647,6 @@ def machine() -> dict:
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass
 
-    # Windows
     elif platform.system() == "Windows":
         try:
             value = subprocess.check_output(
@@ -658,6 +698,7 @@ def main():
     study_start = time.perf_counter()
     import sensitivity
     import lca
+    import scarcity
 
     print("0. VALIDATION: synthetic multi-objective cases; scenario and Monte Carlo input isolation")
     moo.self_test()
@@ -681,6 +722,9 @@ def main():
     print("6. LIFE-CYCLE ASSESSMENT")
     _, t_lca = timed("LCA", lca.main)
 
+    print("7. TERRESTRIAL SCARCITY")
+    _, t_scarcity = timed("scarcity", scarcity.main)
+
     total_s = time.perf_counter() - study_start
     save_table(
         "Run_info",
@@ -693,13 +737,14 @@ def main():
             "multiobjective_s": t_moo,
             "sensitivity_s": t_sensitivity,
             "lca_s": t_lca,
+            "scarcity_s": t_scarcity,
             "odcm_mip_gap": GAP_ODCM,
             "tdcm_mip_gap": GAP_TDCM,
         }],
         description="Hardware, software, solver tolerances, total runtime, and phase runtimes",
     )
 
-    print("7. REPORT")
+    print("8. REPORT")
     report()
     print(f"Study finished in {total_s:.2f} s; results in {data.RESULTS_FILE}")
 

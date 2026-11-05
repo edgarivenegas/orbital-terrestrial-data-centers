@@ -17,7 +17,7 @@ repository-code: "https://github.com/edgarivenegas/orbital-terrestrial-data-cent
 license: "MIT"
 
 abstract: >-
-  This is the research software and reproducibility package for comparing orbital and terrestrial data center infrastructure using mixed-integer linear optimization. The repository contains the Orbital Data Center Model (ODCM) and Terrestrial Data Center Model (TDCM), along with the parameter traceability workbook, multiobjective optimiation, uncertainty and sensitivity analyses, lice-cycle assessment calculations, generated results, and figure-generation workflows used in teh accompanying research.
+  This is the research software and reproducibility package for comparing orbital and terrestrial data center infrastructure using mixed-integer linear optimization. The repository contains the Orbital Data Center Model (ODCM) and Terrestrial Data Center Model (TDCM), along with the parameter traceability workbook, multiobjective optimization, uncertainty and sensitivity analyses, life-cycle assessment calculations, generated results, and figure-generation workflows used in the accompanying research.
 
 keywords:
   - "orbital data centers"

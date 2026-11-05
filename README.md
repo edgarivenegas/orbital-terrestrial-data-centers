@@ -12,6 +12,7 @@ tdcm.py              terrestrial MILP (site selection and capacity)
 multiobjective.py    payoff tables, Tchebycheff frontiers, hypervolume, mixed portfolios
 sensitivity.py       bound tests, break-evens, parity map, Monte Carlo
 lca.py               life-cycle assessment and black-carbon screening
+scarcity.py          constrained terrestrial expansion: headroom, cheapest feasible portfolios, scarcity premium
 figures.py           every figure, drawn from results/results.xlsx
 study.py             runs every phase in order and writes the summary sheets
 results/results.xlsx every result (one sheet per table; written by the code)
@@ -43,15 +44,24 @@ python3 figures.py                  # redraw the figures only
 | Phase | Module | Sheets written to `results/results.xlsx` |
 |---|---|---|
 | 1. Cost by scale (both models at every capacity and module mass) | `study.py` | `Cost_by_scale` |
-| 2. Scenarios S1–S7 | `study.py` | `Scenarios` |
+| 2. Scenarios S1–S13 | `study.py` | `Scenarios` |
 | 3. Size sweep (random capacities vs. launch cadence) | `study.py` | `Size_sweep` |
 | 4. Frontiers and mixed portfolios | `multiobjective.py` | `Portfolios`, `Frontiers` |
 | 5. Bounds, break-evens, parity map, Monte Carlo | `sensitivity.py` | `Bounds`, `Thresholds`, `Parity_map`, `MC_samples`, `Uncertainty` |
 | 6. Life-cycle assessment | `lca.py` | `LCA`, `LCA_cases`, `LCA_sensitivity`, `LCA_thresholds`, `LCA_bc_vehicles`, `LCA_bc_optimization` |
+| 7. Terrestrial scarcity | `scarcity.py` | `Headroom`, `Scarcity_sweep` |
 | Run record | `study.py` | `Run_info` |
-| 7. Report | `study.py`, `figures.py` | `Summary`, `Cadence`, all figures |
+| 8. Report | `study.py`, `figures.py` | `Summary`, `Cadence`, all figures |
 
 `Summary` lists the key findings with their units and meaning.
+
+## Terrestrial scarcity (S8–S13)
+
+S8–S13 keep the S1 costs and change only where terrestrial capacity can be built: a 50% cap on a 5 GW target (S8), a water-stress threshold of 3 (S9), the same on the worse of the baseline and 2050 scores (S10), half the queue completion share (S11), regions with local data center restrictions excluded (S12, sheet `TDCM_Restrictions`), and S10–S12 together (S13). S9–S13 run at 1.25 times their own terrestrial headroom, so 20% of each target must go to orbit. An excluded region's queue share is not reassigned. `scarcity.py` reports the headroom, the cheapest feasible portfolio (ground up to the headroom, the rest in orbit), and the break-even value v* of a MW-year of computing that the ground cannot supply.
+
+## Launch cadence
+
+Cadence is reported, not constrained. The headline is the 2030 analyst forecast of 2,750 Starship launches per year (scalar `starship_launches_2030_forecast`); today's authorized 145 and SpaceX's 2030 target of 8,000 bound it. Each level assumes every flight serves orbital data centers, so it is an upper bound.
 
 ## Reproducibility
 

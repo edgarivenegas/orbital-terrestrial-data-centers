@@ -1,9 +1,7 @@
 """
-figures.py -- every figure, drawn from results/results.xlsx.
+figures.py -- every figure, drawn from results/results.xlsx (no solving).
 
-    python figures.py      redraw all manuscript (PDF) and poster (PNG) figures
-
-No solving happens here: each figure reads the result sheet it shows.
+    python figures.py      redraw manuscript (PDF) and poster (PNG) figures
 """
 from __future__ import annotations
 
@@ -24,7 +22,7 @@ TDCM_COLOR, TDCM_DARK = "#FFCB05", "#B38F00"
 NEUTRAL = "#6B7280"
 MASS_COLORS = dict(zip(data.MODULE_SIZES_T, ("#6FA3C8", ODCM_COLOR, "#0B2E4F", "#86A9C2", "#1F4E79")))
 MASS_MARKS = dict(zip(data.MODULE_SIZES_T, ("o", "s", "^", "D", "v")))
-HOLLOW = {data.MODULE_SIZES_T[0]}   # drawn as open, larger markers so coinciding series stay visible
+HOLLOW = {data.MODULE_SIZES_T[0]}
 TIER_STYLES = ["-", "--", ":", "-.", (0, (1, 3))]
 
 # Cost components: (label, Cost_by_scale column, model result keys, color)
@@ -49,7 +47,7 @@ def setup():
     import matplotlib.pyplot as plt
     plt.rcParams.update({"font.family": "serif", "font.size": 10.5, "axes.titlesize": 12, "axes.labelsize": 10.5,
                          "legend.fontsize": 9, "xtick.labelsize": 9, "ytick.labelsize": 9, "figure.dpi": 150,
-                         "pdf.fonttype": 42, "ps.fonttype": 42})          # embedded TrueType, no Type 3 fonts
+                         "pdf.fonttype": 42, "ps.fonttype": 42})
     return plt
 
 
@@ -77,9 +75,6 @@ def tiers():
     return [(c, t, s) for (c, t), s in zip(cadence_tiers(), TIER_STYLES)]
 
 
-# --------------------------------------------------------------------------
-# Manuscript figures
-# --------------------------------------------------------------------------
 def ratio_by_scale():
     plt, rows = setup(), _scales()
     fig, ax = plt.subplots(figsize=(7.2, 4.5))
@@ -121,7 +116,7 @@ def cost_components():
     ax.invert_yaxis()
     ax.set_xlabel("Present-value cost over the horizon ($M per MW of IT capacity)")
     ax.set_xlim(0, sum(v for _, v, _ in od) * 1.3)
-    ax.set_title(f"Cost composition at {mw:,.0f} MW", fontsize=10)
+    ax.set_title(f"(a) Cost composition at {mw:,.0f} MW", fontsize=10, loc="left")
     ax2 = axes[1]
     allc = [(f"O: {a}", v, c) for a, v, c in od] + [(f"T: {a}", v, c) for a, v, c in td]
     vals = [max(v, 1e-3) for _, v, _ in allc]
@@ -132,7 +127,7 @@ def cost_components():
     ax2.set_yticks(range(len(vals)), [a for a, _, _ in allc], fontsize=8)
     ax2.invert_yaxis()
     ax2.set_xlabel("$M per MW (log scale)")
-    ax2.set_title("Every component, including the small ones", fontsize=10)
+    ax2.set_title("(b) Every component, log scale", fontsize=10, loc="left")
     fig.tight_layout()
     save(fig, "fig_cost_components")
 
@@ -155,11 +150,11 @@ def hybrid_frontier():
             ax.set_xscale("log")
             if yk == "water":
                 ax.set_yscale("log")
-            ax.set_xlabel("Conventional life-cycle GHG (ktCO2e, log)")
+            ax.set_xlabel("Conventional life-cycle GHG (ktCO$_2$e, log)")
             ax.set_ylabel(ylab)
             ax.grid(True, which="both", ls="--", alpha=0.2)
+            ax.set_title(f"({'abcdef'[i * len(cases) + j]}) {case}", fontsize=10, loc="left")
             if i == 0:
-                ax.set_title(case, fontsize=10)
                 ax.legend(fontsize=7, frameon=False)
     fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=axes, shrink=0.6, label="Orbital share of capacity")
     save(fig, "fig_hybrid_frontier")
@@ -175,8 +170,7 @@ def uncertainty():
     a1.axhline(1.0, color="k", ls="--", lw=1)
     a1.set_yscale("log")
     a1.set_ylabel("ODCM best / TDCM best (log)")
-    a1.set_title(f"Best achievable value of each objective, {len(rows)} samples\n(whiskers: 5th-95th percentile; below 1: orbital better)",
-                 fontsize=10)
+    a1.set_title("(a) Best achievable value of each objective", fontsize=10, loc="left")
     names = {k: v["input"].split(" (")[0] for k, v in data.UNSOURCED_INPUTS.items()}
     sp = sorted(((s["metric"].split("_vs_")[1], s["mean"]) for s in summ if s["metric"].startswith("spearman_cost_ratio")),
                 key=lambda t: abs(t[1]))
@@ -187,7 +181,7 @@ def uncertainty():
     a2.set_xlim(min(-0.35, min(v for _, v in sp) - 0.15), max(v for _, v in sp) + 0.2)
     a2.axvline(0, color="k", lw=0.8)
     a2.set_xlabel("Spearman correlation with the ODCM/TDCM cost ratio")
-    a2.set_title("Drivers of the cost ratio (positive: raises orbital's relative cost)", fontsize=10)
+    a2.set_title("(b) Drivers of the cost ratio", fontsize=10, loc="left")
     save(fig, "fig_uncertainty")
 
 
@@ -279,7 +273,9 @@ def lca_components():
            "Launch": "#C0504D", "Building and cooling plant": "#C9B26B", "Grid electricity": TDCM_DARK,
            "Launch-pad deluge": ODCM_COLOR, "On-site cooling": TDCM_COLOR, "Electricity generation": "#5B7FA3"}
     fig, axes = plt.subplots(1, 2, figsize=(13, 5.2))
-    for ax, comps, unit in ((axes[0], ghg, "Conventional GHG, GWP100 (kgCO2e per MWh IT)"), (axes[1], wat, "Water consumption (L per MWh IT)")):
+    for ax, comps, unit, ttl in ((axes[0], ghg, "Conventional GHG, GWP100 (kgCO$_2$e per MWh IT)", "(a) Conventional GHG"),
+                                 (axes[1], wat, "Water consumption (L per MWh IT)", "(b) Water consumption")):
+        ax.set_title(ttl, fontsize=10, loc="left")
         seen = set()
         for i, c in enumerate(comps):
             left = 0.0
@@ -329,18 +325,46 @@ def climate_tipping():
                    label=f"{name}: {1000 * prop:g} g/kg propellant = {1000 * x:.1f} g/kg fuel")
     thr = next(r["value"] for r in load_table("LCA_thresholds") if "equals the terrestrial cost-optimal" in r["threshold"])
     ax.axvline(thr, color="black", lw=1.0, ls=(0, (1, 1)), label=f"Break-even, cost-optimal design: {thr:.2f} g/kg fuel")
-    ax.set_title("Screening analysis: methane-engine BC index is unmeasured in rocket plumes", fontsize=9.5)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("Methane-engine black-carbon emission index (g BC per kg fuel)")
-    ax.set_ylabel("BC-inclusive screening climate impact\n(kgCO2e per MWh IT)")
+    ax.set_ylabel("BC-inclusive screening climate impact\n(kgCO$_2$e per MWh IT)")
     ax.legend(fontsize=6.8, loc="upper left")
     save(fig, "fig_climate_tipping")
 
 
-# --------------------------------------------------------------------------
-# Poster figures
-# --------------------------------------------------------------------------
+def scarcity():
+    """Figure 7: cost, GHG and water per MW of the cheapest feasible portfolio vs target / K_T."""
+    plt, rows = setup(), load_table("Scarcity_sweep")
+    if not rows:
+        return
+    names = list(dict.fromkeys(r["scenario"] for r in rows))
+    blues = ["#86A9C2", "#6FA3C8", ODCM_COLOR, "#1F4E79", "#0B2E4F"]
+    colors = {n: (TDCM_DARK if i == 0 else "#C0504D" if i == 1 else blues[(i - 2) % len(blues)]) for i, n in enumerate(names)}
+    marks = dict(zip(names, ("o", "s", "^", "D", "v", "P", "X")))
+    panels = (("portfolio_cost_musd_per_mw", "Cost ($M per MW of target, PV)", 1.0),
+              ("portfolio_ghg_t_per_mw", "Conventional GHG (tCO$_2$e per MW of target)", 1.0),
+              ("portfolio_water_ml_per_mw", "Water (ML per MW of target)", 1.0))
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.7))
+    for ax, (key, lab, sc), ttl in zip(axes, panels, ("(a) Cost", "(b) Conventional GHG", "(c) Water")):
+        ax.set_title(ttl, fontsize=10, loc="left")
+        for n in names:
+            pts = sorted((r["headroom_factor"], r[key] * sc) for r in rows if r["scenario"] == n)
+            ax.plot(*zip(*pts), marker=marks[n], ms=4.5, lw=1.5, color=colors[n], label=n)
+        ax.axvline(1.0, color="k", ls="--", lw=1.0)
+        ax.set_xlabel("Target / terrestrial headroom $\\bar K_T$")
+        ax.set_ylabel(lab)
+        ax.grid(True, ls="--", alpha=0.25)
+        tw = ax.twinx()
+        x = np.linspace(0.5, 2.0, 200)
+        tw.plot(x, np.maximum(0, 1 - 1 / x), color=NEUTRAL, lw=1.2, ls=":")
+        tw.set_ylim(0, 1)
+        tw.set_ylabel("Orbital share $\\nu_{\\min}$ (dotted)", color=NEUTRAL)
+    axes[0].legend(fontsize=7, frameon=False, loc="upper left")
+    fig.tight_layout()
+    save(fig, "fig_terrestrial_scarcity")
+
+
 def poster_ratio_heatmap():
     from matplotlib.colors import LinearSegmentedColormap, Normalize
     plt, rows = setup(), _scales()
@@ -407,7 +431,7 @@ def poster_tradeoff():
 
 
 MANUSCRIPT = [ratio_by_scale, cost_components, hybrid_frontier, uncertainty, parity_map, size_sweep,
-              deployable_capacity, lca_components, climate_tipping]
+              deployable_capacity, lca_components, climate_tipping, scarcity]
 POSTER = [poster_ratio_heatmap, poster_cost_drivers, poster_tradeoff]
 
 
