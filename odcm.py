@@ -15,6 +15,8 @@ Objectives:
 
 Launches use eligible site-vehicle options P from data.py. Transfer costs
 include launch-insertion, port-to-slot, and controlled-deorbit delta-v.
+Slots that data.slot_admissible rejects (below the eclipse reference altitude with
+storage; not sun-synchronous without it) are fixed to zero flow.
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import lil_matrix
 
 from data import (KG_PER_T, M_PER_KM, SCALARS, USD_PER_MUSD, carbon_price_factors, circular_speed, orbital_manufacturing_t_per_mw,
-                  eol_multiplier, refresh_count, refresh_multiplier)
+                  eol_multiplier, refresh_count, refresh_multiplier, slot_admissible)
 
 MU = SCALARS["mu_earth_km3_s2"]
 RE = SCALARS["r_earth_km"]
@@ -162,6 +164,12 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
     ub[start["y"]:start["q"] + nO] = 1.0
     if zt is not None:
         lb[zt] = -np.inf
+    # Slots below the eclipse reference altitude need more storage than the module carries: inadmissible.
+    slot_ok = np.array([slot_admissible(o, S) for o in O])
+    for o in np.flatnonzero(~slot_ok):
+        ub[Q(o)] = 0.0
+        for a in range(nA):
+            ub[Gi(a, o)] = 0.0
 
     def r(coef, lo=-np.inf, hi=np.inf):
         rows.append((coef, lo, hi))
@@ -290,6 +298,7 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
         "ghg_tco2e_use_phase": float(launch_ghg),
         "active_launch_sites": [L[l]["id"] for l in range(nL) if y[l] > 0.5],
         "active_odc": [O[o]["id"] for o in range(nO) if q[o] > 0.5],
+        "slot_altitudes_km": sorted({float(O[o]["alt"]) for o in range(nO) if g[:, o].sum() > 0.5}),
         "capacity_deployed_mw": float(v.sum()) * module_mw,
         "launches_per_build": float(n.sum()),
         "launches_horizon": float(n.sum()) * events,
@@ -314,6 +323,7 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
         assert (v[p].sum() + n[p].sum() == 0) or y[l] == 1                   # active flow needs an active site
         assert np.all((v[p] == 0) | (z_a == 1))                              # and an active port orbit
     assert np.all((g == 0) | (z_a[:, None] == 1)) and np.all((g == 0) | (q[None, :] == 1))
+    assert np.all(g[:, ~slot_ok] == 0)                                     # batteries cover every occupied slot
     assert out["capacity_deployed_mw"] >= float(inst["target_mw"]) - 1e-6
     assert capacity_t >= lifted_t - 1e-6                                   # every flight within its payload
     assert np.isclose(out["objectives"]["resource_launched_mass_t"], lifted_t * events)

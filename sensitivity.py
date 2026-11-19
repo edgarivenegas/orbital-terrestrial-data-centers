@@ -19,7 +19,7 @@ N_SAMPLES = int(data.SCALARS["mc_samples"])
 SEED = 20260924
 GAP = 1e-4
 TIME_LIMIT_S = 60
-STEPS = 3                      # simplex resolution of each Monte Carlo frontier
+STEPS = moo.STEPS              # simplex resolution of each Monte Carlo frontier, as in the pure-architecture frontiers
 S = data.SCALARS
 REG = data.UNSOURCED_INPUTS
 BASE_PRICE = data.STARSHIP_PRICE_MUSD
@@ -125,6 +125,10 @@ SCENARIO_ALLOWED = {
     "carbon_price_in_cost": {"scalars.carbon_price_in_cost"},
     "electricity_price_escalation": {"scalars.electricity_price_escalation"},
     "eclipse_storage": {"scalars.eclipse_storage", "mass_per_mw_tons", "module_mw"},
+    "polar_starship_pad": {"scalars.polar_starship_pad",
+                           *(f"{lst}[*].{f}" for lst in ("launch_options", "eligible_launch_options")
+                             for f in ['site_id', 'vehicle_id', 'availability', 'modules_per_launch', 'optimization_eligible', 'payload_kg', 'vc_v', 'co2e_per_launch_t_base', 'ghg_data_available', 'water_ml_per_launch_base', 'water_data_available']),
+                           *(f"launch_sites[*].{f}" for f in ['id', 'name', 'state', 'lat', 'FC_l', 'incl_lo', 'incl_hi'])},
     "mass_per_mw_scale": {"mass_per_mw_tons", "module_mw", "non_compute_mass_scale"},
     "transfer_cost_scale": {"scalars.pi_dv"},
     "it_hardware_cost_scale": {"scalars.C_IT_TDCM", "scalars.C_IT_ODCM"},
@@ -210,8 +214,8 @@ def _sample(args):
 
 def _solve_sample(i, x):
     inst, sc = make_run(x)
-    fo, io, _ = moo.frontier(lambda obj, **kw: build_and_solve_odcm(inst, sc, objective=obj, **_kw(**kw)), steps=STEPS, tag="ODCM")
-    ft, it, _ = moo.frontier(lambda obj, **kw: build_and_solve_tdcm(inst, sc, objective=obj, **_kw(**kw)), steps=STEPS, tag="TDCM")
+    fo, io, _ = moo.frontier(lambda obj, **kw: build_and_solve_odcm(inst, sc, objective=obj, **_kw(**kw)), steps=STEPS["ODCM"], tag="ODCM")
+    ft, it, _ = moo.frontier(lambda obj, **kw: build_and_solve_tdcm(inst, sc, objective=obj, **_kw(**kw)), steps=STEPS["TDCM"], tag="TDCM")
     union = moo.pareto(fo + ft)
     return dict(sample=i, **x, odcm_min_cost=io["cost"], tdcm_min_cost=it["cost"],
                 cost_ratio=io["cost"] / it["cost"], ghg_ratio=io["ghg"] / it["ghg"], water_ratio=io["water"] / it["water"],
@@ -259,6 +263,7 @@ def _price_at(usd_per_kg):
 
 S7 = data.scenario_diff(data.TECH_SCENARIO)
 S5 = data.scenario_diff("S5 Grid-Stress-High")
+S6 = data.scenario_diff("S6 Dawn-Dusk-SSO")
 
 
 def bound_cases():
@@ -273,7 +278,8 @@ def bound_cases():
         ("Launch target", f"Launch at the ${TARGET_KG:,.0f}/kg fully reused cost estimate", _price_at(TARGET_KG), {}),
         ("Target and unsourced removed", f"${TARGET_KG:,.0f}/kg and all unsourced costs removed",
          dict(ALL_ZERO, **_price_at(TARGET_KG)), {}),
-        ("Dawn-dusk orbit", "No eclipse storage", {}, {"changes": {"eclipse_storage": 0.0}}),
+        ("Dawn-dusk orbit", "No eclipse storage; sun-synchronous slot from a hypothetical polar Starship pad", {},
+         {"changes": {k: S6[k] for k in ("eclipse_storage", "polar_starship_pad")}}),
         ("Orbital best case", f"${TARGET_KG:,.0f}/kg, unsourced removed, lighter modules",
          dict(ALL_ZERO, **_price_at(TARGET_KG)), {"changes": best_mass}),
         ("Best case vs terrestrial stress", "Orbital best case against high electricity escalation and carbon price",

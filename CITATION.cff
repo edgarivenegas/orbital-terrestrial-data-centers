@@ -10,7 +10,7 @@ authors:
     given-names: "Edgar"
     orcid: "https://orcid.org/0009-0005-2520-6253"
   
-version: "1.0.0"
+version: "1.1.0"
 
 repository-code: "https://github.com/edgarivenegas/orbital-terrestrial-data-centers.git"
 

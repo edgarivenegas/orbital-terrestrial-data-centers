@@ -50,7 +50,7 @@ def solve_pair(inst, sc):
            "launches_per_year": o["launches_per_year"], "odcm_cost_musd": o["objective"]}
     row.update({col: sum(o[k] for k in keys) for _, col, keys, _ in ODCM_PARTS})
     row.update({"odcm_ghg_t": o["objectives"]["ghg_tco2e_lifecycle"], "odcm_water_ml": o["objectives"]["water_ml_lifecycle"],
-                "odcm_launch_sites": o["active_launch_sites"], "odcm_slots": o["active_odc"],
+                "odcm_launch_sites": o["active_launch_sites"], "odcm_slots": o["active_odc"], "odcm_slot_alt_km": o["slot_altitudes_km"],
                 "odcm_vehicles": sorted({data.launch_vehicles[k.split("|")[1]]["name"] for k in o["site_vehicle_launch_count"]}),
                 "tdcm_cost_musd": t["objective"]})
     row.update({col: sum(t[k] for k in keys) for _, col, keys, _ in TDCM_PARTS})
@@ -224,8 +224,8 @@ def inputs_rows():
         ("Water price", f"${S['c_w_usd_per_m3']:.2f}/m3", "EPA2024WaterSense; Bluefield2026", "D"),
         ("Embodied carbon, IT; building", f"{S['gamma_embodied_it']:,.0f}; {S['gamma_embodied_structure']:,.0f} tCO2e/MW", "ADW2025; Acun2023", "D"),
         ("Social cost of carbon (S4; 2020 dollars)", f"${S['c_gamma']:.0f}/tCO2", "EPA2023SCGHG", "S"),
-        ("Third-party launch costs (S2; S7, MC low)", f"${S['launch_usd_per_kg_projection']:.0f}/kg; ${S['launch_usd_per_kg_target']:.0f}/kg",
-         "Suncatcher2025; ArsTechnica2026Reuse", "S"),
+        ("Third-party launch costs (S2; S7, MC low)", f"${S['launch_usd_per_kg_projection']:.0f}/kg; ${S['launch_price_reuse_musd']:.0f}M per flight (${S['launch_usd_per_kg_target']:.0f}/kg)",
+         "Suncatcher2025; Jones2026SHL; ArsTechnica2026Reuse", "S"),
         ("Expendable Starship, third-party (MC high)", f"${S['launch_price_expendable_musd']:.0f}M", "ArsTechnica2024Starship", "U"),
         ("Launch-site activation fees; supplier and integrator capacities", "one fee per site used; structural, above every studied requirement", "", "A"),
         ("Port orbits and orbital slots", "routing nodes, no cost or capacity", "", "A"),
@@ -321,10 +321,16 @@ def report():
     put("SoftSciPy", scipy_ver)
     put("SoftHiGHS", highs_ver)
     put("StudyRuntime", run["total_study_s"], 1, "s", "Wall-clock time of the full study")
-    put("MsHi", 1000 * max(r["odcm_solve_s"] for r in sc_rows), 1, "ms", "Maximum ODCM solve time across scale cases")
-    put("MsTMax", 1000 * max(r["tdcm_solve_s"] for r in sc_rows), 2, "ms", "Maximum TDCM solve time across scale cases")
+    put("MsHi", 1000 * max(r["odcm_solve_s"] for r in sc_rows), 0, "ms", "Maximum ODCM solve time across scale cases")
+    put("MsTMax", 1000 * max(r["tdcm_solve_s"] for r in sc_rows), 1, "ms", "Maximum TDCM solve time across scale cases (HiGHS presolve, no branching)")
+    put("TNodesMax", max(r["tdcm_nodes"] for r in sc_rows), 0, "", "Largest TDCM branch-and-bound node count across scale cases")
+    put("SlotAlts", ", ".join(sorted({str(r["odcm_slot_alt_km"]) for r in sc_rows})), meaning="Altitudes (km) of the slots the cost-optimal ODCM occupies")
 
     put("SigmaEff", SIGMA, 0, "t/MW", "Effective specific mass with eclipse storage")
+    put("SigmaExact", SIGMA, 2, "t/MW", "Effective specific mass with eclipse storage, as used in the code")
+    put("EclipseHours", data.eclipse_hours(), 3, "h", "Longest eclipse at the reference altitude (eta x orbital period)")
+    put("PeriodMin", 60 * data.orbital_period_hours(), 1, "min", "Orbital period at the reference altitude")
+    put("LaunchReuseM", S["launch_price_reuse_musd"], 0, "$M", "Third-party cost per flight of a fully reused Starship")
     put("ArrayTPerMW", S["array_specific_mass_t_per_mw"], 0, "t/MW")
     mb = data.mass_balance_t_per_mw()
     put("MassArrays", mb["solar_arrays"], 1, "t/MW", "Solar arrays per MW, including area that recharges the batteries")
@@ -368,10 +374,10 @@ def report():
     lp = data.LCA_PARAMS
     put("StratFraction", 100 * lp["strat_fraction"]["value"], 0, "%"), put("StratMultiple", lp["strat_bc_multiplier"]["value"], 0, "x")
     put("BCflareMean", data.G_PER_KG * lp["bc_ei_methane"]["value"], 2, "g/kg"), put("BCflareMedian", data.G_PER_KG * lp["bc_ei_methane_flare_median"]["value"], 2, "g/kg")
-    put("BCesaIndex", data.G_PER_KG * lp["bc_ei_methane_esa"]["value"], 1, "g/kg fuel"), put("BCcommon", data.G_PER_KG * lp["bc_ei_methane"]["high"], 1, "g/kg fuel")
+    put("BCesaIndex", data.G_PER_KG * lp["bc_ei_methane_esa"]["value"], 2, "g/kg fuel"), put("BCcommon", data.G_PER_KG * lp["bc_ei_methane"]["high"], 1, "g/kg fuel")
     put("BCesaProp", data.G_PER_KG * lp["bc_ei_methane_esa"]["propellant_basis"], 0, "g/kg propellant")
     put("BCcommonProp", data.G_PER_KG * lp["bc_ei_methane"]["high_propellant_basis"], 0, "g/kg propellant")
-    put("PropPerFuel", data.METHANE_PROPELLANT_PER_FUEL, 2, "kg propellant/kg CH4", "Starship propellant per kg of methane (Ohs et al. 2025)")
+    put("PropPerFuel", data.METHANE_PROPELLANT_PER_FUEL, 3, "kg propellant/kg CH4", "Starship propellant per kg of methane (Ohs et al. 2025)")
     put("SBSPLo", lp["sbsp_rd1_g_per_kwh"]["value"], 1, "gCO2e/kWh"), put("SBSPHi", lp["sbsp_rd2_g_per_kwh"]["value"], 1, "gCO2e/kWh")
     put("SBSPLaunchLo", 100 * lp["sbsp_rd1_launch_share"]["value"], 0, "%"), put("SBSPLaunchHi", 100 * lp["sbsp_rd2_launch_share"]["value"], 0, "%")
     put("SpacePower", lp["space_power_g_per_kwh"]["value"], 1, "gCO2e/kWh")
@@ -408,6 +414,22 @@ def report():
     put("ParityMapMin", pm["ratio"], 2, "x", "Lowest cost ratio on the parity map")
     put("ParityMapNoncompute", pm["noncompute_usd_per_kg"], 0, "$/kg", "Non-compute spacecraft cost at the parity-map minimum")
     put("ParityMapLaunch", pm["launch_usd_per_kg"], 0, "$/kg", "Launch price at the parity-map minimum")
+    # Closed-form parity rule: at fixed design the cost ratio is affine in the two per-kg prices.
+    pmap = load_table("Parity_map")
+    A = np.array([[1.0, r["launch_usd_per_kg"], r["noncompute_usd_per_kg"]] for r in pmap])
+    yv = np.array([r["ratio"] for r in pmap])
+    coef, *_ = np.linalg.lstsq(A, yv, rcond=None)
+    fit_err = float(np.abs(A @ coef - yv).max())
+    assert fit_err < 1e-6, f"parity map is not affine (max error {fit_err})"
+    r0, kL, kN = (float(v) for v in coef)
+    put("ParityFloor", r0, 2, "x", "Cost ratio with free launch and free non-compute spacecraft (affine parity rule)")
+    put("ParityPerHundredLaunch", 100 * kL, 3, "x", "Cost-ratio increase per $100/kg of launch price")
+    put("ParityPerHundredNC", 100 * kN, 3, "x", "Cost-ratio increase per $100/kg of non-compute spacecraft cost")
+    put("ParityLaunchWeight", kL / kN, 2, "x", "Weight of $1/kg of launch relative to $1/kg of non-compute spacecraft")
+    put("ParityLaunchAtNCLow", (1 - r0 - kN * pm["noncompute_usd_per_kg"]) / kL, 0, "$/kg",
+        "Launch price for parity at the parity-map minimum non-compute cost")
+    put("ParityNCAtLaunchLow", (1 - r0 - kL * pm["launch_usd_per_kg"]) / kN, 0, "$/kg",
+        "Non-compute cost for parity at the parity-map minimum launch price")
     put("StarshipPerKg", data.STARSHIP_USD_PER_KG, 0, "$/kg", "Disclosed Starship price per kg of full payload")
     put("NonComputeOverT", ref["odcm_noncompute_musd"] / t, 2, "x", "Non-compute spacecraft cost relative to the whole TDCM cost")
     lo_nc, mo_nc, hi_nc = S["noncompute_low"], S["noncompute_usd_per_kg"], S["noncompute_high"]
@@ -438,6 +460,9 @@ def report():
     put("HVall", 100 * f["Baseline"]["hv_share_added_by_orbital"], 0, "%", "Hypervolume added by orbital capacity, mixed portfolios")
     pure = [r["hv_share_added_by_orbital"] for r in front if r["comparison"] == "pure architectures"]
     put("HVscenLo", 100 * min(pure), 0, "%"), put("HVscenHi", 100 * max(pure), 0, "%")
+    put("HVpureBase", 100 * next(r["hv_share_added_by_orbital"] for r in front if r["comparison"] == "pure architectures"
+                                 and r["case"] == data.BASE_SCENARIO), 0, "%", "Hypervolume added by orbital designs, pure architectures, S1")
+    put("HVmcMedian", 100 * u["hv_share_added_by_orbital"]["p50"], 0, "%", "Monte Carlo median hypervolume share (pure architectures)")
     put("TerrCapPct", 100 * moo.TERRESTRIAL_CAP_SHARE, 0, "%", "Terrestrial capacity limit in the scarce-land case")
     put("SevenID", moo.S7.split()[0])
 
@@ -484,8 +509,13 @@ def report():
     put("WaterO", g(od, "water_L_per_MWh"), 0, "L/MWh", "Orbital water per MWh")
     put("WaterTLo", min(g(r, "water_L_per_MWh") for r in tds), 0, "L/MWh"), put("WaterTHi", max(g(r, "water_L_per_MWh") for r in tds), 0, "L/MWh")
     put("WaterShare", 100 * g(od, "water_L_per_MWh") / g(tco, "water_L_per_MWh"), 1, "%", "Orbital water as a share of the cost-optimal terrestrial design")
-    put("GHGreduction", 100 * (1 - g(od, "gwp_kg_per_MWh") / min(g(r, "gwp_kg_per_MWh") for r in tds)), 0, "%",
-        "GHG reduction of orbital capacity excluding stratospheric soot")
+    put("GHGreduction", 100 * (1 - g(od, "gwp_kg_per_MWh") / g(tco, "gwp_kg_per_MWh")), 0, "%",
+        "Conventional GHG reduction, cost-optimal orbital vs cost-optimal terrestrial (excluding stratospheric soot)")
+    put("GHGreductionBest", 100 * (1 - min(g(v, "gwp_kg_per_MWh") for k, v in lr.items() if k.startswith("ODCM"))
+                                   / min(g(r, "gwp_kg_per_MWh") for r in tds)), 0, "%",
+        "Conventional GHG reduction, lowest-GHG orbital vs lowest-GHG terrestrial design")
+    put("WaterShareBest", 100 * min(g(v, "water_L_per_MWh") for k, v in lr.items() if k.startswith("ODCM"))
+        / min(g(r, "water_L_per_MWh") for r in tds), 1, "%", "Orbital water share, lowest-water designs of each architecture")
     put("AlOx", g(od, "al2o3_reentry_kg") / data.KG_PER_T, 0, "t", "Reentry Al2O3 over the horizon (upper bound)")
     lt = {r["threshold"]: r for r in lca_thr}
     pick = lambda s: next(v["value"] for k, v in lt.items() if k.startswith(s))
@@ -567,6 +597,12 @@ def scarcity_macros():
         put("PortWater" + sid + "GL", r["portfolio_water_ml"] / 1e3, 1, "GL", f"Portfolio water, {name}")
         put("Launches" + sid, r["orbital_launches_per_year"], 0, "launches/yr", f"Starship launches per year for the shortfall, {name}")
     sh = [r for r in head if r["orbital_mw"] > 0]
+    scen = {r["scenario"]: r for r in load_table("Scenarios")}
+    capped = [n for n in data.SCARCITY_SCENARIOS if "target_headroom_multiple" in data.SCENARIOS[n]]
+    other = [n for n in data.SCARCITY_SCENARIOS if n not in capped]
+    put("AllOrbitalRatioLo", min(scen[n]["ratio"] for n in capped), 2, "x", "All-orbital cost / cheapest feasible portfolio, S9-S13, low")
+    put("AllOrbitalRatioHi", max(scen[n]["ratio"] for n in capped), 2, "x", "All-orbital cost / cheapest feasible portfolio, S9-S13, high")
+    put("AllOrbitalRatioCap", scen[other[0]]["ratio"], 2, "x", "All-orbital cost / cheapest feasible portfolio, S8")
     ps, vs = [r["premium_musd_per_mw"] for r in sh], [r["premium_musd_per_mw_yr"] for r in sh]
     put("PremiumLo", min(ps), 0, "$M/MW", "Lowest scarcity premium p_s across S8-S13"), put("PremiumHi", max(ps), 0, "$M/MW")
     put("VstarLo", min(vs), 1, "$M/MW-yr", "Lowest break-even value v* across S8-S13"), put("VstarHi", max(vs), 1, "$M/MW-yr")

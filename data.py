@@ -252,7 +252,14 @@ def eclipse_fraction(alt_km: float | None = None) -> float:
     return math.asin(re_ / (re_ + h)) / math.pi
 
 
+def orbital_period_hours(alt_km: float | None = None) -> float:
+    """Period of a circular orbit [h]."""
+    r = SCALARS["r_earth_km"] + (SCALARS["eclipse_ref_alt_km"] if alt_km is None else alt_km)
+    return 2 * math.pi * math.sqrt(r ** 3 / SCALARS["mu_earth_km3_s2"]) / S_PER_H
+
+
 def eclipse_hours(scalars: dict | None = None) -> float:
+    """Longest eclipse t_ecl = eta x orbital period at the reference altitude [h]."""
     s = SCALARS if scalars is None else scalars
     if float(s["eclipse_storage"]) == 0.0:
         return 0.0
@@ -357,7 +364,19 @@ def _dv_cost_rate(s: dict) -> float:
 
 
 SCALARS["pi_dv"] = _dv_cost_rate(SCALARS)
+# Third-party fully reused Starship (Jones et al. 2026): $10M per flight. The source's $67/kg divides it by a
+# 150 t fully reusable payload; on the 100 t design payload used throughout this model it is $100/kg.
+SCALARS["launch_usd_per_kg_target"] = SCALARS["launch_price_reuse_musd"] * USD_PER_MUSD / (STARSHIP_PAYLOAD_T * KG_PER_T)
 
+
+def slot_admissible(slot: dict, scalars: dict | None = None) -> bool:
+    """With eclipse storage, slots below the eclipse reference altitude are inadmissible: lower orbits have longer
+    eclipses than the batteries cover. Without storage, only sun-synchronous (dawn-dusk) slots are admissible,
+    because any other orbit passes through Earth's shadow."""
+    s = SCALARS if scalars is None else scalars
+    if float(s["eclipse_storage"]) == 0.0:
+        return float(slot["incl"]) >= float(s["dawn_dusk_min_incl_deg"]) - 1e-9
+    return float(slot["alt"]) >= float(s["eclipse_ref_alt_km"]) - 1e-9
 
 def noncompute_cost_musd(module_mass_t: float, scalars: dict | None = None) -> float:
     """Non-compute spacecraft of one module: $/kg x (module mass - compute mass)."""
@@ -496,12 +515,19 @@ site_vehicle_links = [{"site_id": str(r["SiteVehicle_ID"]).strip(), "vehicle_id"
                        "enabled": _bool(r["Enabled"], "Enabled"), "availability": str(r["Availability"]).strip()}
                       for r in _ids("ODCM_SiteVehicles", "SiteVehicle_ID", "L")]
 
+def _hypothetical(link: dict) -> bool:
+    return link["availability"].lower().startswith("hypothetical")
 
-def build_launch_options(instance: str, module_mass_t: float) -> list[dict]:
-    sites = {s["id"]: s for s in _launch_sites(instance)}
+def build_launch_options(instance: str, module_mass_t: float, include_hypothetical: bool = False) -> list[dict]:
+    """Site-vehicle options of an instance. Hypothetical links (a pad not authorized today) enter only on request."""
+    sites = {s["id"]: s for s in _launch_sites(None if include_hypothetical else instance)}
+    own = {s["id"] for s in _launch_sites(instance)}
     out = []
     for link in site_vehicle_links:
-        if not link["enabled"] or link["site_id"] not in sites:
+        hyp = _hypothetical(link)
+        if not link["enabled"] or link["site_id"] not in sites or (hyp and not include_hypothetical):
+            continue
+        if not hyp and link["site_id"] not in own:
             continue
         v = launch_vehicles[link["vehicle_id"]]
         kappa = modules_per_launch(v["payload_kg"], module_mass_t)
@@ -728,6 +754,13 @@ def apply_changes(inst: dict, scalars: dict, diff: dict) -> tuple[dict, dict]:
         inst["terrestrial_cap_mw"] = float(diff["terrestrial_cap_mw"])
     if "launch_usd_per_kg" in diff:
         scale_launch_price(inst, s, float(diff["launch_usd_per_kg"]) / STARSHIP_USD_PER_KG)
+    if float(diff.get("polar_starship_pad", 0.0)):   # hypothetical polar-capable Starship pad (S6)
+        s["polar_starship_pad"] = 1.0
+        hyp_sites = {l["site_id"] for l in site_vehicle_links if _hypothetical(l) and l["enabled"]}
+        known = {x["id"] for x in inst["launch_sites"]}
+        inst["launch_sites"] += [x for x in _launch_sites(None) if x["id"] in hyp_sites and x["id"] not in known]
+        opts = build_launch_options(inst["instance_id"], inst["module_mass_t"], include_hypothetical=True)
+        inst["launch_options"], inst["eligible_launch_options"] = opts, [o for o in opts if o["optimization_eligible"]]
     if "eclipse_storage" in diff:                 # dawn-dusk orbit: no eclipse batteries or array oversizing
         s["eclipse_storage"] = float(diff["eclipse_storage"])
         inst["mass_per_mw_tons"] = effective_mass_per_mw(s)

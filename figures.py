@@ -47,7 +47,7 @@ def setup():
     import matplotlib.pyplot as plt
     plt.rcParams.update({"font.family": "serif", "font.size": 10.5, "axes.titlesize": 12, "axes.labelsize": 10.5,
                          "legend.fontsize": 9, "xtick.labelsize": 9, "ytick.labelsize": 9, "figure.dpi": 150,
-                         "pdf.fonttype": 42, "ps.fonttype": 42})
+                         "mathtext.fontset": "dejavuserif", "pdf.fonttype": 42, "ps.fonttype": 42})
     return plt
 
 
@@ -124,6 +124,7 @@ def cost_components():
     for i, v in enumerate(vals):
         ax2.text(v * 1.15, i, "<0.01" if v < 0.01 else (f"{v:,.2f}" if v < 1 else f"{v:,.1f}" if v < 10 else f"{v:,.0f}"), va="center", fontsize=7.5)
     ax2.set_xscale("log")
+    ax2.set_xlim(right=max(vals) * 8)
     ax2.set_yticks(range(len(vals)), [a for a, _, _ in allc], fontsize=8)
     ax2.invert_yaxis()
     ax2.set_xlabel("$M per MW (log scale)")
@@ -136,7 +137,8 @@ def hybrid_frontier():
     from matplotlib import colors
     plt, rows = setup(), load_table("Portfolios")
     cases = list(dict.fromkeys(r["case"] for r in rows))
-    fig, axes = plt.subplots(2, len(cases), figsize=(5.4 * len(cases), 9.2), squeeze=False)
+    fig, axes = plt.subplots(2, len(cases), figsize=(5.4 * len(cases), 9.6), squeeze=False, constrained_layout=True)
+    fig.get_layout_engine().set(h_pad=0.12, hspace=0.08, w_pad=0.08)
     norm, cmap = colors.Normalize(vmin=0, vmax=1), plt.get_cmap("viridis")
     for j, case in enumerate(cases):
         cc = [r for r in rows if r["case"] == case]
@@ -153,10 +155,11 @@ def hybrid_frontier():
             ax.set_xlabel("Conventional life-cycle GHG (ktCO$_2$e, log)")
             ax.set_ylabel(ylab)
             ax.grid(True, which="both", ls="--", alpha=0.2)
-            ax.set_title(f"({'abcdef'[i * len(cases) + j]}) {case}", fontsize=10, loc="left")
+            title = case.replace("Terrestrial capacity limited to", "Terrestrial cap,").replace(" of the target", " of target")
+            ax.set_title(f"({'abcdef'[i * len(cases) + j]}) {title}", fontsize=10, loc="left")
             if i == 0:
                 ax.legend(fontsize=7, frameon=False)
-    fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=axes, shrink=0.6, label="Orbital share of capacity")
+    fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=axes, shrink=0.6, pad=0.02, label="Orbital share of capacity")
     save(fig, "fig_hybrid_frontier")
 
 
@@ -177,7 +180,7 @@ def uncertainty():
     a2.barh([names[k] for k, _ in sp], [v for _, v in sp], color=["#C0504D" if v > 0 else "#2E6A94" for _, v in sp],
              hatch=[None if v > 0 else "//" for _, v in sp], edgecolor="white")
     for y, (_, v) in enumerate(sp):
-        a2.text(v + (0.02 if v >= 0 else -0.02), y, f"{v:+.2f}", va="center", ha="left" if v >= 0 else "right", fontsize=8)
+        a2.text(v + (0.02 if v >= 0 else -0.02), y, f"{v:+.2f}".replace("-", "\u2212"), va="center", ha="left" if v >= 0 else "right", fontsize=8)
     a2.set_xlim(min(-0.35, min(v for _, v in sp) - 0.15), max(v for _, v in sp) + 0.2)
     a2.axvline(0, color="k", lw=0.8)
     a2.set_xlabel("Spearman correlation with the ODCM/TDCM cost ratio")
@@ -238,7 +241,7 @@ def deployable_capacity():
     for i, (col, c) in enumerate(zip(cols, colors)):
         vals = [r[col] for r in rows]
         bars = ax.bar(x + (i - (len(cols) - 1) / 2) * w, vals, w, color=c, hatch=("", "//", "..", "xx")[i % 4], edgecolor="white", label=col[3:].replace("_t_per_MW_", " t/MW, ").replace("_", " ").replace("inclined LEO", "Inclined LEO,")
-                      .replace("dawn dusk", "Dawn-dusk orbit,").replace("lighter modules", "Lighter modules,") + " modules")
+                      .replace("dawn dusk", "Dawn\u2013dusk orbit,").replace("lighter modules", "Lighter modules,") + " modules")
         if i == 0:
             for b, v in zip(bars, vals):
                 ax.text(b.get_x() + b.get_width() / 2, v * 1.12, f"{v:,.1f}", ha="center", fontsize=7)
@@ -312,24 +315,22 @@ def climate_tipping():
                 label=f"Orbital conventional-GHG-optimal ({oc['vehicles']}), base power case")
     for r in rows:
         if r["design"].startswith("TDCM"):
-            ax.axhline(r["gwp_kg_per_MWh"], color=TDCM_DARK, lw=1.2, ls="-" if "cost" in r["design"] else "-.")
-            up = "cost" in r["design"]
-            ax.text(ei[-1], r["gwp_kg_per_MWh"] * (1.08 if up else 0.86), r["design"].replace("TDCM", "Terrestrial"),
-                    fontsize=8, color=TDCM_DARK, ha="right", va="bottom" if up else "top")
+            ax.axhline(r["gwp_kg_per_MWh"], color=TDCM_DARK, lw=1.4, ls="-" if "cost" in r["design"] else "-.",
+                       label=f"{r['design'].replace('TDCM', 'Terrestrial')}: {r['gwp_kg_per_MWh']:,.0f} kgCO$_2$e/MWh")
     lo_f, hi_f = 1000 * p["bc_ei_methane_flare_median"]["value"], base_ei
-    ax.axvspan(lo_f, hi_f, color=NEUTRAL, alpha=0.25, label=f"M1 natural-gas flare analog, {lo_f:g}-{hi_f:g} g/kg fuel")
+    ax.axvspan(lo_f, hi_f, color=NEUTRAL, alpha=0.25, label=f"M1 natural-gas flare analog, {lo_f:g}\u2013{hi_f:g} g/kg fuel")
     esa, quarter = p["bc_ei_methane_esa"], p["bc_ei_methane"]
     for name, prop, x, ls in (("M2 ESA-funded study", esa["propellant_basis"], esa["value"], "--"),
                               ("M3 quarter-of-kerosene bound", quarter["high_propellant_basis"], quarter["high"], "-.")):
         ax.axvline(1000 * x, color=NEUTRAL, ls=ls, lw=1.1,
-                   label=f"{name}: {1000 * prop:g} g/kg propellant = {1000 * x:.1f} g/kg fuel")
+                   label=f"{name}: {1000 * prop:g} g/kg propellant = {1000 * x:.{2 if 1000 * x < 10 else 1}f} g/kg fuel")
     thr = next(r["value"] for r in load_table("LCA_thresholds") if "equals the terrestrial cost-optimal" in r["threshold"])
     ax.axvline(thr, color="black", lw=1.0, ls=(0, (1, 1)), label=f"Break-even, cost-optimal design: {thr:.2f} g/kg fuel")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("Methane-engine black-carbon emission index (g BC per kg fuel)")
     ax.set_ylabel("BC-inclusive screening climate impact\n(kgCO$_2$e per MWh IT)")
-    ax.legend(fontsize=6.8, loc="upper left")
+    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=False)
     save(fig, "fig_climate_tipping")
 
 
@@ -345,23 +346,28 @@ def scarcity():
     panels = (("portfolio_cost_musd_per_mw", "Cost ($M per MW of target, PV)", 1.0),
               ("portfolio_ghg_t_per_mw", "Conventional GHG (tCO$_2$e per MW of target)", 1.0),
               ("portfolio_water_ml_per_mw", "Water (ML per MW of target)", 1.0))
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.7))
+    fig, axes = plt.subplots(1, 3, figsize=(13.0, 4.6))
     for ax, (key, lab, sc), ttl in zip(axes, panels, ("(a) Cost", "(b) Conventional GHG", "(c) Water")):
-        ax.set_title(ttl, fontsize=10, loc="left")
+        ax.set_title(ttl, fontsize=13, loc="left")
+        ax.tick_params(labelsize=11)
         for n in names:
             pts = sorted((r["headroom_factor"], r[key] * sc) for r in rows if r["scenario"] == n)
             ax.plot(*zip(*pts), marker=marks[n], ms=4.5, lw=1.5, color=colors[n], label=n)
         ax.axvline(1.0, color="k", ls="--", lw=1.0)
-        ax.set_xlabel("Target / terrestrial headroom $\\bar K_T$")
-        ax.set_ylabel(lab)
+        ax.set_xlabel("Target / terrestrial headroom $\\bar K_T$", fontsize=12)
+        ax.set_ylabel(lab, fontsize=12)
+        from matplotlib.ticker import FuncFormatter
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}" if abs(v) >= 1000 else f"{v:g}"))
         ax.grid(True, ls="--", alpha=0.25)
         tw = ax.twinx()
         x = np.linspace(0.5, 2.0, 200)
         tw.plot(x, np.maximum(0, 1 - 1 / x), color=NEUTRAL, lw=1.2, ls=":")
         tw.set_ylim(0, 1)
-        tw.set_ylabel("Orbital share $\\nu_{\\min}$ (dotted)", color=NEUTRAL)
-    axes[0].legend(fontsize=7, frameon=False, loc="upper left")
-    fig.tight_layout()
+        tw.set_ylabel("Orbital share $\\nu_{\\min}$ (dotted)", color=NEUTRAL, fontsize=12)
+        tw.tick_params(labelsize=11)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.tight_layout(rect=(0, 0.13, 1, 1))
+    fig.legend(handles, labels, loc="lower center", ncol=4, fontsize=11, frameon=False)
     save(fig, "fig_terrestrial_scarcity")
 
 

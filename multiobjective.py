@@ -156,7 +156,9 @@ def normalize(points, ideal, nadir, objectives=OBJECTIVES):
 
 
 def hv_contribution(all_points, subset_points, objectives=OBJECTIVES, ref_pad=REF_PAD):
-    """Hypervolume of the full and subset frontiers, and the share only the other points add."""
+    """Hypervolume of the full and subset frontiers, and the share only the other points add.
+    Normalization: ideal = best value on the full Pareto set; upper end = worst value among all evaluated points;
+    reference point = 1 + ref_pad in every normalized objective."""
     full = pareto(all_points, objectives)
     sub = pareto(subset_points, objectives) if subset_points else []
     ideal = {k: min(p[k] for p in full) for k in objectives}

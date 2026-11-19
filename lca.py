@@ -33,6 +33,8 @@ results is computed here.
    withdrawal-to-supply bands), reentry Al2O3 (inventory only; not in CO2e).
    Other non-CO2 launch and reentry effects (H2O, NOx, ozone chemistry,
    alumina chemistry) are outside the model.
+   Check: the conventional inventory of every design reproduces its GHG and
+   water objectives exactly (inventory_checks).
 4. Interpretation: contribution by component, one-at-a-time sensitivity over
    each published range, the black-carbon x space-power case matrix, and
    break-even thresholds.
@@ -389,6 +391,18 @@ def bc_optimization(inst, designs):
     return out
 
 
+def inventory_checks(designs, rows):
+    """The conventional LCA must reproduce each design's optimization objectives exactly: the GHG objective equals
+    manufacturing + launch + operation, and the water objective equals on-site + generation + launch-pad water."""
+    for r in rows:
+        obj = designs[r["design"]]["objectives"]
+        ghg = r["gwp_manufacturing_t"] + r["gwp_launch_t"] + r["gwp_operation_t"]
+        water = r["water_onsite_ML"] + r["water_generation_ML"]
+        assert np.isclose(ghg, obj["ghg_tco2e_lifecycle"], rtol=1e-9, atol=1e-6), (r["design"], ghg, obj["ghg_tco2e_lifecycle"])
+        assert np.isclose(water, obj["water_ml_lifecycle"], rtol=1e-9, atol=1e-9), (r["design"], water, obj["water_ml_lifecycle"])
+    return True
+
+
 def bc_checks(inst, designs, rows):
     """Consistency of the BC treatment for the fixed designs."""
     for name, r in designs.items():
@@ -410,6 +424,7 @@ def main():
     data.save_table("LCA_cases", case_matrix(inst, designs))
     data.save_table("LCA_sensitivity", sensitivity(inst, designs))
     data.save_table("LCA_thresholds", thresholds(designs, rows))
+    inventory_checks(designs, rows)
     bc_checks(inst, designs, rows)
     data.save_table("LCA_bc_vehicles", bc_vehicle_matrix(inst),
                     description="Screening stratospheric BC per launch by vehicle and BC case (methane cases are scenarios, not measurements)")
