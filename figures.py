@@ -209,6 +209,8 @@ def parity_map():
     ax.set_xlabel(f"Launch price ($/kg to LEO; ${data.STARSHIP_USD_PER_KG:,.0f} = Starship contract value)".replace("$", "\\$"))
     ax.set_ylabel(f"Non-compute spacecraft cost ($/kg; ${data.SCALARS['noncompute_usd_per_kg']:,.0f} = base estimate)".replace("$", "\\$"))
     fig.colorbar(im, ax=ax, label="ODCM / TDCM cost ratio (white = parity)")
+    POSTER_DIR.mkdir(parents=True, exist_ok=True)
+    fig.savefig(POSTER_DIR / "fig_parity_map.png", dpi=300, bbox_inches="tight")  
     save(fig, "fig_parity_map")
 
 

@@ -5,7 +5,7 @@ Variables per site: Cap_d IT capacity [MW], E_d electricity [MWh/yr], W_d coolin
 water [ML/yr], G_d grid GHG [tCO2e/yr], s_d activation (binary).
 Objectives: C_T PV cost [$M], G_T conventional life-cycle GHG [tCO2e], W_T water [ML].
 Constraints: B1 Cap_d <= CAPmax_d s_d; B2 E_d = PUE_d 8760 Cap_d; B3 W_d = alpha_d E_d;
-B4 G_d = gamma_d E_d; B5 sum Cap_d = target; B6 sum Cap_d <= cap (S8 only);
+B4 G_d = gamma_d E_d; B5 sum Cap_d = target; B6 sum Cap_d <= cap (S8 and the capped portfolio case);
 s_d = 0 for inadmissible sites (data.site_admissible).
 """
 from __future__ import annotations

@@ -2,7 +2,7 @@
 study.py -- runs every phase and writes results/results.xlsx and the figures.
 
     python study.py            all phases
-    python study.py --report   rebuild Summary, Inputs, Cadence and figures from results.xlsx
+    python study.py --report   rebuild Summary, Cadence and figures from results.xlsx
 
 Phases: 1 cost by scale; 2 scenarios S1-S13; 3 size sweep; 4 portfolios (multiobjective.py);
 5 uncertainty (sensitivity.py); 6 LCA (lca.py); 7 terrestrial scarcity (scarcity.py); 8 report.
@@ -185,52 +185,6 @@ def put(name, value, d=0, unit="", meaning=""):
 
 def word(s: str) -> str:
     return "".join(WORDS.get(c, c) for c in s)
-
-def inputs_rows():
-    """Principal inputs (name, value, sources, class E/D/A/U/S) for Appendix Table 12."""
-    st = data.STARSHIP
-    tiers = data.cadence_tiers()
-    sp = data.LCA_PARAMS["space_power_g_per_kwh"]
-    return [
-        ("Discount rate; horizon; hardware life", f"{100 * S['discount_r']:.0f}%; {S['T_horizon']:.0f} yr; {S['REFRESH_YEARS']:.0f} yr", "OMB2003; EpochAI2026", "A"),
-        ("Compute hardware (ODCM servers; TDCM servers and network)", f"${S['C_IT_ODCM']:.2f}M; ${S['C_IT_TDCM']:.2f}M per MW", "EpochAI2026", "D"),
-        ("Common IT hardware cost multiplier",
-         f"{1 - S['compute_cost_mc_spread']:.1f}-{1 + S['compute_cost_mc_spread']:.1f}, one draw for both models", "", "U"),
-        ("Facility capital; maintenance", f"${S['IC_PER_MW']:.2f}M per MW; ${S['MC_PER_MW']:.2f}M per MW-yr", "EpochAI2026", "D"),
-        ("Starship price (contract value); design payload", f"${data.STARSHIP_PRICE_MUSD:.1f}M; {data.STARSHIP_PAYLOAD_T:.0f} t", "Voyager2026; SpaceX2026S1", "E"),
-        ("Authorized Starship cadence", f"{tiers[0][0]:,.0f} per yr", "FAA2026LC39A; DAF2025SLC37; FAA2025Starbase", "E"),
-        ("Starship cadence: 2030 analyst forecast (main); SpaceX 2030 target", f"{tiers[1][0]:,.0f}; {tiers[2][0]:,.0f} per yr",
-         "GS2026Starship; SpaceX2026Cadence", "S"),
-        ("Non-compute spacecraft (median of estimates; range)", f"${S['noncompute_usd_per_kg']:,.0f}/kg; ${S['noncompute_low']:,.0f}-{S['noncompute_high']:,.0f}/kg",
-         "ArsTechnica2019Starlink; NASA2023OTPSDebris; NewSpaceEconomy2026; StarlinkCost; MotleyFool2024; IDA2023", "U"),
-        ("E-waste treatment, terrestrial IT (range)", f"${S['eol_it_usd_per_t']:,.0f}/t; from a net recovery of ${-S['eol_low']:,.0f}/t to ${S['eol_high']:,.0f}/t", "GEM2024; CalRecycle2025", "E"),
-        ("Compute hardware mass", f"{S['compute_mass_t_per_mw']:.1f} t/MW", "HPE2026GB200", "D"),
-        ("Base specific mass; array share", f"{data.MASS_PER_MW_TONS:.0f} t/MW; {S['array_mass_fraction']:.2f}", "Gaalema2026; Luo2026", "A"),
-        ("Eclipse altitude; battery", f"{S['eclipse_ref_alt_km']:.0f} km; {S['battery_specific_energy_kwh_per_kg']:.2f} kWh/kg at {100 * S['battery_dod']:.0f}% DoD",
-         "NASA2026SOA; Bugga2021; JPL2017Energy", "A"),
-        ("Transfer Isp", f"{S['transfer_isp_s']:.0f} s", "Wertz2011", "E"),
-        ("Deorbit target perigee", f"{S['deorbit_perigee_km']:.0f} km", "", "A"),
-        ("Starship launch emissions; deluge water", f"{st['co2e_per_launch_t_base']:,.0f} tCO2e; {st['water_ml_per_launch_base']:.2f} ML", "Ohs2025; FAA2023Deluge", "D"),
-        ("Space power intensity (excl. launch)", f"{sp['value']:.1f} gCO2e/kWh", "NASA2024SBSP", "E"),
-        ("Electricity price", f"{S['price_base_year']:.0f} hub averages", "EIA2026ICE", "D"),
-        ("Grid emissions and renewable share; water stress", "eGRID2023 subregions; Aqueduct 4.0 state scores", "EPA2025eGRID; WRI2023", "E"),
-        ("On-site WUE (U.S. average)", f"{S['wue_us_average']:.2f} L/kWh", "LBNL2024DC", "E"),
-        ("Site capacity", f"queue x {100 * S['queue_completion_rate']:.0f}% (S11, S13: "
-         f"{100 * data.SCENARIOS[data.SCARCITY_SCENARIOS[-1]]['queue_completion_rate']:.1f}%)", "LBNL2024Queue; LBNL2025Queue", "D"),
-        ("Water-stress exclusion threshold (S9, S10, S13)",
-         f"{S['water_stress_threshold']:.0f} ({data.SCENARIOS[data.SCARCITY_SCENARIOS[-1]]['water_stress_threshold']:.0f})", "WRI2023", "A"),
-        ("Land", f"{data.LAND_ACRES_PER_MW:.2f} acre/MW; ${data.LAND_PRICES['other']:.2f}-{max(data.LAND_PRICES.values()):.2f}M/acre",
-         "NAHB2026Land; CampusAWS2025; CampusMeta2024; CampusMeta2026; CampusQL2024; CampusVantage2025", "D"),
-        ("Water price", f"${S['c_w_usd_per_m3']:.2f}/m3", "EPA2024WaterSense; Bluefield2026", "D"),
-        ("Embodied carbon, IT; building", f"{S['gamma_embodied_it']:,.0f}; {S['gamma_embodied_structure']:,.0f} tCO2e/MW", "ADW2025; Acun2023", "D"),
-        ("Social cost of carbon (S4; 2020 dollars)", f"${S['c_gamma']:.0f}/tCO2", "EPA2023SCGHG", "S"),
-        ("Third-party launch costs (S2; S7, MC low)", f"${S['launch_usd_per_kg_projection']:.0f}/kg; ${S['launch_price_reuse_musd']:.0f}M per flight (${S['launch_usd_per_kg_target']:.0f}/kg)",
-         "Suncatcher2025; Jones2026SHL; ArsTechnica2026Reuse", "S"),
-        ("Expendable Starship, third-party (MC high)", f"${S['launch_price_expendable_musd']:.0f}M", "ArsTechnica2024Starship", "U"),
-        ("Launch-site activation fees; supplier and integrator capacities", "one fee per site used; structural, above every studied requirement", "", "A"),
-        ("Port orbits and orbital slots", "routing nodes, no cost or capacity", "", "A"),
-    ]
-
 
 def report():
     """Every number and table the manuscript quotes, from results/results.xlsx."""
@@ -575,7 +529,7 @@ def report():
         "unit": v[1], "meaning": v[2]} for k, v in M.items() if v[2] and not k.startswith("Ctx")],
         description="Key study findings for manuscript writing",)
     figures.generate_all()
-    print(f"Report: Summary, Inputs, Cadence, and figures written.")
+    print("Report: Summary, Cadence and figures written.")
 
 def scarcity_macros():
     """Section 4.3 and Table 7 values."""

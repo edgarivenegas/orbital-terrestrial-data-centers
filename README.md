@@ -2,6 +2,10 @@
 
 Code, inputs and results for *Orbital vs. Terrestrial Data Center Infrastructure: A Multi-Objective Mixed-Integer Optimization and Life-Cycle Assessment* (Edgar Venegas and Siqian Shen, University of Michigan).
 
+![ODCM/TDCM cost ratio over launch price and non-compute spacecraft cost](figures/poster/fig_parity_map.png)
+
+*Cost-parity map at 74 MW (paper Figure 6). Each cell is the orbital/terrestrial life-cycle cost ratio; every combination studied stays above parity (1.0). Parity needs 2.15 c_L + 1.15 c_nc ≤ $362/kg.*
+
 ## Layout
 
 ```
@@ -18,6 +22,9 @@ study.py             runs every phase in order and writes the summary sheets
 results/results.xlsx every result (one sheet per table; written by the code)
 figures/manuscript/  paper figures (PDF)
 figures/poster/      poster figures (PNG)
+requirements.txt     pinned package versions
+CITATION.cff         citation metadata
+LICENSE              MIT License
 ```
 
 ## Run
@@ -39,7 +46,7 @@ python3 study.py --report           # rebuild the Summary and Cadence sheets and
 python3 figures.py                  # redraw the figures only
 ```
 
-`python study.py` first validates the code: the multi-objective self-test checks the frontier engine on small problems with known Pareto sets, and an isolation check confirms that every scenario and Monte Carlo input changes only its intended parameters. It then runs the phases below in order. Every ODCM and TDCM solve also checks flow conservation, payload, reachability, activation and that its cost components sum to the objective, and the LCA asserts its climate-metric identities. Any failed check stops the run.
+`python3 study.py` first validates the code: the multi-objective self-test checks the frontier engine on small problems with known Pareto sets, and an isolation check confirms that every scenario and Monte Carlo input changes only its intended parameters. It then runs the phases below in order. Every ODCM and TDCM solve also checks flow conservation, payload, reachability, activation and that its cost components sum to the objective, and the LCA asserts its climate-metric identities. Any failed check stops the run.
 
 | Phase | Module | Sheets written to `results/results.xlsx` |
 |---|---|---|
@@ -61,8 +68,8 @@ S8–S13 keep the S1 costs and change only where terrestrial capacity can be bui
 
 ## Changes in 1.1.0
 
-- **Eclipse sizing and orbital slots use the same orbit.** Batteries are sized for the longest eclipse at `eclipse_ref_alt_km` = 400 km (eclipse = η × orbital period, β = 0), giving σ = 49.77 t/MW. Slots below that altitude are inadmissible while eclipse storage is on (`data.slot_admissible`), so the batteries cover every slot a design can occupy. Every cost-optimal design occupies the 400 km, 28.5° slot, so the deorbit burn starts from the orbit the batteries are sized for. `Cost_by_scale` reports the occupied slot altitude (`odcm_slot_alt_km`).
-- **Dawn–dusk scenario (S6) is physically consistent.** Without eclipse storage only sun-synchronous slots (inclination ≥ `dawn_dusk_min_incl_deg` = 96°) are admissible, because any other orbit passes through Earth's shadow. They are reached from a hypothetical Starship pad at Vandenberg SLC-6 (`ODCM_SiteVehicles`, Availability "Hypothetical"), which enters only when `polar_starship_pad` = 1 (S6 and the dawn–dusk bound). Before, S6 removed the batteries but kept the 28.5° slot.
+- **Eclipse sizing and orbital slots use the same orbit.** Batteries are sized for the longest eclipse at `eclipse_ref_alt_km` = 400 km (eclipse = η × orbital period, β = 0), giving σ = 49.77 t/MW. Slots below that altitude are inadmissible while eclipse storage is on (`data.slot_admissible`), so the batteries cover every slot a design can occupy. Every cost-optimal design in `Cost_by_scale` occupies the 400 km, 28.5° slot, so the deorbit burn starts from the orbit the batteries are sized for. `Cost_by_scale` reports the occupied slot altitude (`odcm_slot_alt_km`).
+- **Dawn–dusk scenario (S6) is physically consistent.** Without eclipse storage only sun-synchronous slots (inclination ≥ `dawn_dusk_min_incl_deg` = 96°) are admissible, because any other orbit passes through Earth's shadow. They are reached from a hypothetical Starship pad at Vandenberg SLC-6 (L09; `ODCM_SiteVehicles`, Availability "Hypothetical (S6 only)"), which enters only when `polar_starship_pad` = 1 (S6 and the dawn–dusk bound). Before, S6 removed the batteries but kept the 28.5° slot.
 - **Reuse launch cost.** The third-party fully reused Starship case is entered as $10M per flight (`launch_price_reuse_musd`; Jones et al. 2026, reported by Clark 2026). The source's $67/kg divides that cost by a 150 t fully reusable payload; on the model's 100 t design payload it is $100/kg (`launch_usd_per_kg_target`, derived).
 - **Land area.** Meta Hyperion enters at its planned 2 GW IT capacity rather than the 2,262 MW of generation built to serve it (median 0.83 acre/MW).
 - **Monte Carlo frontiers** use the same simplex grids as the pure-architecture frontiers (ODCM 3 steps, TDCM 4 steps).
@@ -81,11 +88,12 @@ Cadence is reported, not constrained. The headline is the 2030 analyst forecast 
 
   | Solves | Gap | Time limit |
   |---|---|---|
-  | Cost by scale and scenarios | 1e-6 (ODCM), 1e-7 (TDCM) | none |
+  | Cost by scale, scenarios and terrestrial scarcity | 1e-6 (ODCM), 1e-7 (TDCM) | none |
   | Size sweep | 5e-3 | none |
   | Frontiers and portfolios | 1e-6 | 60 s |
   | Sensitivity and LCA | 1e-4 | 60 s |
 
+- **Reference run.** Python 3.13.5, NumPy 2.5.3, SciPy 1.18.1 (HiGHS 1.12.0), openpyxl 3.1.5 and matplotlib 3.11.2 on an 18-core Apple M5 Pro with 48 GB under macOS 26.6.2. The full study took 84.5 s.
 - **Parallelism.** The Monte Carlo uses every core. Frontier solves run on one worker unless `HYBRID_WORKERS` is set; `HYBRID_TIME_LIMIT_S` changes their time limit.
 - **Alternative inputs.** `TRACEABILITY_WORKBOOK` points the code at a different workbook.
 - **Run record.** `Run_info` records the machine, software versions, MIP gaps, and total and per-phase run times. `Cost_by_scale` records each solve's model size, gap, node count and timing.

@@ -88,8 +88,8 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
         raise ValueError(f"unknown epsilon constraint(s): {sorted(set(eps) - EPS_KEYS)}")
 
     T = float(S["T_horizon"])
-    refresh_mult = refresh_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])   # builds at years 0, 5, 10
-    eol_mult = eol_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])           # deorbits at years 5, 10, 15
+    refresh_mult = refresh_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])   # builds at years 0, T_R, 2 T_R (base: 0, 5, 10)
+    eol_mult = eol_multiplier(T, S["REFRESH_YEARS"], S["discount_r"])           # deorbits at years T_R, 2 T_R, 3 T_R (base: 5, 10, 15)
     events = refresh_count(T, S["REFRESH_YEARS"])
     module_mass_t, module_mw = float(inst["module_mass_t"]), float(inst["module_mw"])
 
@@ -164,7 +164,7 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
     ub[start["y"]:start["q"] + nO] = 1.0
     if zt is not None:
         lb[zt] = -np.inf
-    # Slots below the eclipse reference altitude need more storage than the module carries: inadmissible.
+    # Inadmissible slots (data.slot_admissible): below the eclipse reference altitude with storage, not sun-synchronous without it.
     slot_ok = np.array([slot_admissible(o, S) for o in O])
     for o in np.flatnonzero(~slot_ok):
         ub[Q(o)] = 0.0

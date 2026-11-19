@@ -210,12 +210,12 @@ def retire_years(T: float, refresh_years: float) -> list[float]:
 
 
 def refresh_multiplier(T: float, refresh_years: float, r: float) -> float:
-    """Present value of one unit spent at every build event (years 0, 5, 10)."""
+    """Present value of one unit spent at every build event (base: years 0, 5, 10)."""
     return sum((1 + r) ** -y for y in build_years(T, refresh_years))
 
 
 def eol_multiplier(T: float, refresh_years: float, r: float) -> float:
-    """Present value of one unit spent at every retirement event (years 5, 10, 15)."""
+    """Present value of one unit spent at every retirement event (base: years 5, 10, 15)."""
     return sum((1 + r) ** -y for y in retire_years(T, refresh_years))
 
 
@@ -367,6 +367,9 @@ SCALARS["pi_dv"] = _dv_cost_rate(SCALARS)
 # Third-party fully reused Starship (Jones et al. 2026): $10M per flight. The source's $67/kg divides it by a
 # 150 t fully reusable payload; on the 100 t design payload used throughout this model it is $100/kg.
 SCALARS["launch_usd_per_kg_target"] = SCALARS["launch_price_reuse_musd"] * USD_PER_MUSD / (STARSHIP_PAYLOAD_T * KG_PER_T)
+if str(SCALAR_META["launch_price_reuse_musd"]["unit"]).strip() != "$M" or not 0 < SCALARS["launch_usd_per_kg_target"] < STARSHIP_USD_PER_KG:
+    raise ValueError("Scalars.launch_price_reuse_musd must be a price per flight in $M below the contract price "
+                     f"(got {SCALARS['launch_price_reuse_musd']} {SCALAR_META['launch_price_reuse_musd']['unit']})")
 
 
 def slot_admissible(slot: dict, scalars: dict | None = None) -> bool:
