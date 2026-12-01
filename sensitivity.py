@@ -1,11 +1,12 @@
 """
-sensitivity.py -- Monte Carlo, bound tests, break-even searches and the parity map.
+sensitivity.py -- Monte Carlo, bound tests, break-even searches, the parity map, and the terrestrial-baseline test.
 Uncertain inputs and their ranges come from the workbook sheet Unsourced_Inputs.
-Sheets: Uncertainty, MC_samples, Bounds, Thresholds, Parity_map.
+Sheets: Uncertainty, MC_samples, Bounds, Thresholds, Parity_map, Terrestrial_sensitivity.
 """
 from __future__ import annotations
 
 import time
+from copy import deepcopy
 
 import numpy as np
 from scipy.stats import spearmanr
@@ -322,12 +323,52 @@ def map_axes():
     nc = (S["noncompute_low"], S["noncompute_usd_per_kg"], S["noncompute_high"])
     return launch, [nc[0] / 2, *nc, 2 * nc[2]]
 
+ELECTRICITY_STRESS = 2.0   # multiple of the highest hub price in the strongest electricity case
+
+def terrestrial_baseline():
+    """Base-case TDCM re-solved with electricity and land at the highest workbook values and with its cost-optimal
+    region excluded. The ODCM design does not change, so only the denominator of the cost ratio moves."""
+    inst0, sc = make_run()
+    o = build_and_solve_odcm(inst0, sc, objective="cost", **_kw())
+    if not o["success"]:
+        raise RuntimeError(f"terrestrial baseline: ODCM failed ({o['message']})")
+    hub = max(v for k, v in data.HUB_PRICES.items() if k != "All hubs")              # $/MWh
+    hub_name = next(k for k, v in data.HUB_PRICES.items() if v == hub)
+    land = max(v for k, v in data.LAND_PRICES.items() if k != "other")              # $M/acre
+    pi_hub, ll = hub / data.KWH_PER_MWH, land * data.LAND_ACRES_PER_MW              # $/kWh, $M/MW
+    k = ELECTRICITY_STRESS
+    cases = [("Base", {}),
+             (f"All regions at the highest hub price ({hub_name})", {"pi_e": pi_hub}),
+             (f"All regions at {k:g} x the highest hub price", {"pi_e": k * pi_hub}),
+             ("All regions at the highest state land price", {"LL": ll}),
+             ("Highest hub price and highest land price", {"pi_e": pi_hub, "LL": ll}),
+             (f"{k:g} x the highest hub price and highest land price", {"pi_e": k * pi_hub, "LL": ll}),
+             ("Cost-optimal region excluded", None)]
+    rows, best = [], None
+    for name, change in cases:
+        inst = deepcopy(inst0)
+        for site in inst["tdcm_sites"]:
+            if change is None:                     # same exclusion as a local restriction (data.site_admissible)
+                site["restricted"] = site.get("restricted", False) or site["id"] in best
+            else:
+                site.update(change)
+        t = build_and_solve_tdcm(inst, sc, objective="cost", **_kw())
+        if not t["success"]:
+            raise RuntimeError(f"terrestrial baseline: TDCM failed ({name})")
+        best = best or t["active_sites"]
+        tc = t["objectives"]["financial_cost_musd"]
+        rows.append({"case": name, "target_mw": inst0["target_mw"], "hub_usd_per_mwh": hub, "land_musd_per_acre": land,
+                     "odcm_musd": o["objectives"]["financial_cost_musd"], "tdcm_musd": tc,
+                     "ratio": o["objectives"]["financial_cost_musd"] / tc, "tdcm_sites": t["active_sites"]})
+        print(f"  {name:<52} ratio {rows[-1]['ratio']:.3f}  ({', '.join(t['active_sites'])})")
+    assert rows[-1]["tdcm_musd"] >= rows[0]["tdcm_musd"] - 1e-6 and not set(rows[-1]["tdcm_sites"]) & set(best)
+    assert all(r["tdcm_musd"] >= rows[0]["tdcm_musd"] - 1e-6 for r in rows)    # every stress raises the terrestrial cost
+    return rows
 
 def parity_map():
     launch, noncompute = map_axes()
     return [{"launch_usd_per_kg": lk, "noncompute_usd_per_kg": nk,
              "ratio": cost_ratio({**_price_at(lk), "noncompute_cost": nk})["ratio"]} for lk in launch for nk in noncompute]
-
 
 def main(run_mc=True, run_bounds=True):
     if run_bounds:
@@ -345,6 +386,9 @@ def main(run_mc=True, run_bounds=True):
         data.save_table("Thresholds", be)
         data.save_table("Parity_map", parity_map(),
                         description="ODCM/TDCM cost ratio at the base case over launch price and non-compute spacecraft cost")
+        data.save_table("Terrestrial_sensitivity", terrestrial_baseline(),
+                        description="Cost ratio at the base case with the TDCM's electricity and land prices at the highest "
+                                    "workbook values and with its cost-optimal region excluded ($M PV)")
     if run_mc:
         rows = monte_carlo()
         rg = ranges()

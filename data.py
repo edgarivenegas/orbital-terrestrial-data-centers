@@ -865,7 +865,7 @@ def save_table(name: str, rows: list[dict], *, description: str | None = None) -
         for j, k in enumerate(keys, 1):
             ws.cell(i, j, _cell(r.get(k)))
     ws.freeze_panes = ws.cell(start + 1, 1)
-    order = ["Summary", "Cost_by_scale", "Scenarios", "Bounds", "Thresholds", "Parity_map", "Uncertainty", "MC_samples",
+    order = ["Summary", "Cost_by_scale", "Scenarios", "Bounds", "Thresholds", "Parity_map", "Terrestrial_sensitivity", "Uncertainty", "MC_samples",
              "Frontiers", "Portfolios", "Size_sweep", "Cadence", "LCA", "LCA_cases", "LCA_thresholds", "LCA_sensitivity",
              "LCA_bc_vehicles", "LCA_bc_optimization", "Headroom", "Scarcity_sweep", "Inputs", "Run_info"]
     book._sheets.sort(key=lambda s: order.index(s.title) if s.title in order else len(order))

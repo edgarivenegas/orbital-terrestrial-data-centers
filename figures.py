@@ -210,7 +210,7 @@ def parity_map():
     ax.set_ylabel(f"Non-compute spacecraft cost ($/kg; ${data.SCALARS['noncompute_usd_per_kg']:,.0f} = base estimate)".replace("$", "\\$"))
     fig.colorbar(im, ax=ax, label="ODCM / TDCM cost ratio (white = parity)")
     POSTER_DIR.mkdir(parents=True, exist_ok=True)
-    fig.savefig(POSTER_DIR / "fig_parity_map.png", dpi=300, bbox_inches="tight")  
+    fig.savefig(POSTER_DIR / "fig_parity_map.png", dpi=300, bbox_inches="tight")
     save(fig, "fig_parity_map")
 
 
@@ -337,7 +337,7 @@ def climate_tipping():
 
 
 def scarcity():
-    """Figure 7: cost, GHG and water per MW of the cheapest feasible portfolio vs target / K_T."""
+    """Figure 6: cost, GHG and water per MW of the cheapest feasible portfolio vs target / K_T."""
     plt, rows = setup(), load_table("Scarcity_sweep")
     if not rows:
         return

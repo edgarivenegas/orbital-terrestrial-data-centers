@@ -6,7 +6,7 @@ study.py -- runs every phase and writes results/results.xlsx and the figures.
 
 Phases: 1 cost by scale; 2 scenarios S1-S13; 3 size sweep; 4 portfolios (multiobjective.py);
 5 uncertainty (sensitivity.py); 6 LCA (lca.py); 7 terrestrial scarcity (scarcity.py); 8 report.
-The Summary sheet lists every number quoted in the manuscript.
+The Summary sheet lists the key numbers quoted in the manuscript, with units and meaning.
 """
 from __future__ import annotations
 import math
@@ -324,7 +324,7 @@ def report():
     put("PUELo", min(pue), 2), put("PUEHi", max(pue), 2)
     put("ITLoadLow", S["embodied_itload_low"], 0, "tCO2e/MW"), put("ITLoadHigh", S["embodied_itload_high"], 0, "tCO2e/MW")
     put("SCC", S["c_gamma"], 0, "$/tCO2e")
-    put("WaterRate", S["c_w_usd_per_m3"], 2, "$/m3")
+    put("WaterRate", S["c_w_usd_per_m3"], 2, "$/m3", "Commercial water-only rate, grown to the 2026 price year")
     lp = data.LCA_PARAMS
     put("StratFraction", 100 * lp["strat_fraction"]["value"], 0, "%"), put("StratMultiple", lp["strat_bc_multiplier"]["value"], 0, "x")
     put("BCflareMean", data.G_PER_KG * lp["bc_ei_methane"]["value"], 2, "g/kg"), put("BCflareMedian", data.G_PER_KG * lp["bc_ei_methane_flare_median"]["value"], 2, "g/kg")
@@ -376,7 +376,7 @@ def report():
     fit_err = float(np.abs(A @ coef - yv).max())
     assert fit_err < 1e-6, f"parity map is not affine (max error {fit_err})"
     r0, kL, kN = (float(v) for v in coef)
-    put("ParityFloor", r0, 2, "x", "Cost ratio with free launch and free non-compute spacecraft (affine parity rule)")
+    put("ParityFloor", r0, 3, "x", "Cost ratio with free launch and free non-compute spacecraft (affine parity rule)")
     put("ParityPerHundredLaunch", 100 * kL, 3, "x", "Cost-ratio increase per $100/kg of launch price")
     put("ParityPerHundredNC", 100 * kN, 3, "x", "Cost-ratio increase per $100/kg of non-compute spacecraft cost")
     put("ParityLaunchWeight", kL / kN, 2, "x", "Weight of $1/kg of launch relative to $1/kg of non-compute spacecraft")
@@ -384,6 +384,20 @@ def report():
         "Launch price for parity at the parity-map minimum non-compute cost")
     put("ParityNCAtLaunchLow", (1 - r0 - kL * pm["launch_usd_per_kg"]) / kN, 0, "$/kg",
         "Non-compute cost for parity at the parity-map minimum launch price")
+    ts = {r["case"]: r for r in load_table("Terrestrial_sensitivity")}
+    if ts:
+        hl = next(r for c, r in ts.items() if c.startswith("Highest hub price and highest land"))
+        hl2 = next(r for c, r in ts.items() if c.endswith("highest hub price and highest land price") and r is not hl)
+        ex = ts["Cost-optimal region excluded"]
+        put("TerrHubPrice", hl["hub_usd_per_mwh"], 1, "$/MWh", "Highest volume-weighted hub price in the workbook")
+        put("TerrLandPrice", hl["land_musd_per_acre"], 2, "$M/acre", "Highest median state land price in the workbook")
+        put("TerrHubLandRatio", hl["ratio"], 2, "x", "Cost ratio, every region at the highest hub and land prices")
+        put("TerrTwiceHubLandRatio", hl2["ratio"], 2, "x", f"Cost ratio, {sensitivity.ELECTRICITY_STRESS:g} x the highest hub price and the highest land price")
+        put("TerrExclRatio", ex["ratio"], 2, "x", "Cost ratio with the cost-optimal terrestrial region excluded")
+        put("TerrExclRegion", " and ".join(names[s_] for s_ in str(ex["tdcm_sites"]).split(", ")),
+            meaning="Region the TDCM chooses when its cost-optimal region is excluded")
+        put("TerrStressSites", " and ".join(sorted({names[s_] for r in ts.values() if r is not ex for s_ in str(r["tdcm_sites"]).split(", ")})),
+            meaning="Region(s) the TDCM chooses under every electricity and land stress")
     put("StarshipPerKg", data.STARSHIP_USD_PER_KG, 0, "$/kg", "Disclosed Starship price per kg of full payload")
     put("NonComputeOverT", ref["odcm_noncompute_musd"] / t, 2, "x", "Non-compute spacecraft cost relative to the whole TDCM cost")
     lo_nc, mo_nc, hi_nc = S["noncompute_low"], S["noncompute_usd_per_kg"], S["noncompute_high"]
@@ -513,7 +527,10 @@ def report():
     put("CostPerTHi", max(per_t), 0, "$/tCO2e", "Cost per tonne of CO2e avoided, high")
     put("CostPerMLo", min(per_m), 0, "$/m3", "Cost per m3 of water avoided, low")
     put("CostPerMHi", max(per_m), 0, "$/m3", "Cost per m3 of water avoided, high")
-    put("SCCmultiple", min(per_t) / S["c_gamma"], 0, "x"), put("WaterMultiple", min(per_m) / S["c_w_usd_per_m3"], 0, "x")
+    put("SCCmultiple", min(per_t) / S["c_gamma"], 0, "x", "Cost per tCO2e avoided relative to the social cost of carbon, low")
+    put("SCCmultipleHi", max(per_t) / S["c_gamma"], 0, "x", "Cost per tCO2e avoided relative to the social cost of carbon, high")
+    put("WaterMultiple", min(per_m) / S["c_w_usd_per_m3"], 0, "x", "Cost per m3 of water avoided relative to the commercial water rate, low")
+    put("WaterMultipleHi", max(per_m) / S["c_w_usd_per_m3"], 0, "x", "Cost per m3 of water avoided relative to the commercial water rate, high")
 
     vehicles_all = sorted({v for r in sc_rows for v in str(r["odcm_vehicles"]).split(", ")})
     put("VehiclesScale", " and ".join(vehicles_all), meaning="Launch vehicles of the cost-optimal orbital designs at all scales")
@@ -532,7 +549,7 @@ def report():
     print("Report: Summary, Cadence and figures written.")
 
 def scarcity_macros():
-    """Section 4.3 and Table 7 values."""
+    """Section 4.2 and Table 7 values."""
     head = load_table("Headroom")
     if not head:
         return

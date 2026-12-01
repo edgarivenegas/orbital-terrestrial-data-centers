@@ -1,10 +1,10 @@
 # Orbital vs. Terrestrial Data Centers: Optimization Models and Reproducibility Package
 
-Code, inputs and results for *Orbital vs. Terrestrial Data Center Infrastructure: A Multi-Objective Mixed-Integer Optimization and Life-Cycle Assessment* (Edgar Venegas and Siqian Shen, University of Michigan).
+Code, inputs and results for *Orbital versus Terrestrial Data Center Infrastructure: A Multi-Objective Mixed-Integer Optimization and Life-Cycle Assessment Framework* (Edgar Venegas and Siqian Shen, University of Michigan).
 
 ![ODCM/TDCM cost ratio over launch price and non-compute spacecraft cost](figures/poster/fig_parity_map.png)
 
-*Cost-parity map at 74 MW (paper Figure 6). Each cell is the orbital/terrestrial life-cycle cost ratio; every combination studied stays above parity (1.0). Parity needs 2.15 c_L + 1.15 c_nc ≤ $362/kg.*
+*Cost-parity map at 74 MW (paper Figure 5). Each cell is the orbital/terrestrial life-cycle cost ratio; every combination studied stays above parity (1.0). Parity needs 2.15 c_L + 1.15 c_nc ≤ $362/kg.*
 
 ## Layout
 
@@ -14,7 +14,7 @@ data.py              input layer: reads the workbook, derives inputs, builds ins
 odcm.py              orbital MILP (suppliers -> integrators -> launch sites -> port orbits -> slots)
 tdcm.py              terrestrial MILP (site selection and capacity)
 multiobjective.py    payoff tables, Tchebycheff frontiers, hypervolume, mixed portfolios
-sensitivity.py       bound tests, break-evens, parity map, Monte Carlo
+sensitivity.py       bound tests, break-evens, parity map, terrestrial-baseline test, Monte Carlo
 lca.py               life-cycle assessment and black-carbon screening
 scarcity.py          constrained terrestrial expansion: headroom, cheapest feasible portfolios, scarcity premium
 figures.py           every figure, drawn from results/results.xlsx
@@ -54,7 +54,7 @@ python3 figures.py                  # redraw the figures only
 | 2. Scenarios S1–S13 | `study.py` | `Scenarios` |
 | 3. Size sweep (random capacities vs. launch cadence) | `study.py` | `Size_sweep` |
 | 4. Frontiers and mixed portfolios | `multiobjective.py` | `Portfolios`, `Frontiers` |
-| 5. Bounds, break-evens, parity map, Monte Carlo | `sensitivity.py` | `Bounds`, `Thresholds`, `Parity_map`, `MC_samples`, `Uncertainty` |
+| 5. Bounds, break-evens, parity map, terrestrial-baseline test, Monte Carlo | `sensitivity.py` | `Bounds`, `Thresholds`, `Parity_map`, `Terrestrial_sensitivity`, `MC_samples`, `Uncertainty` |
 | 6. Life-cycle assessment | `lca.py` | `LCA`, `LCA_cases`, `LCA_sensitivity`, `LCA_thresholds`, `LCA_bc_vehicles`, `LCA_bc_optimization` |
 | 7. Terrestrial scarcity | `scarcity.py` | `Headroom`, `Scarcity_sweep` |
 | Run record | `study.py` | `Run_info` |
@@ -73,7 +73,8 @@ S8–S13 keep the S1 costs and change only where terrestrial capacity can be bui
 - **Reuse launch cost.** The third-party fully reused Starship case is entered as $10M per flight (`launch_price_reuse_musd`; Jones et al. 2026, reported by Clark 2026). The source's $67/kg divides that cost by a 150 t fully reusable payload; on the model's 100 t design payload it is $100/kg (`launch_usd_per_kg_target`, derived).
 - **Land area.** Meta Hyperion enters at its planned 2 GW IT capacity rather than the 2,262 MW of generation built to serve it (median 0.83 acre/MW).
 - **Monte Carlo frontiers** use the same simplex grids as the pure-architecture frontiers (ODCM 3 steps, TDCM 4 steps).
-- **Closed-form parity rule.** At fixed design the cost ratio is exactly linear in the Starship price per kg and the non-compute spacecraft cost per kg: R = 0.64 + 0.215·(c_L/$100/kg) + 0.115·(c_nc/$100/kg) at 74 MW. `study.py` fits it to the `Parity_map` sheet, asserts the fit is exact, and reports `ParityFloor`, `ParityPerHundredLaunch`, `ParityPerHundredNC`, `ParityLaunchWeight`, `ParityLaunchAtNCLow` and `ParityNCAtLaunchLow`. Use it to screen a launch and spacecraft price pair without the solver; any change in mass, module size, scale or orbit needs a new run.
+- **Closed-form parity rule.** At fixed design the cost ratio is exactly linear in the Starship price per kg and the non-compute spacecraft cost per kg: R = 0.638 + 0.215·(c_L/$100/kg) + 0.115·(c_nc/$100/kg) at 74 MW. `study.py` fits it to the `Parity_map` sheet, asserts the fit is exact, and reports `ParityFloor`, `ParityPerHundredLaunch`, `ParityPerHundredNC`, `ParityLaunchWeight`, `ParityLaunchAtNCLow` and `ParityNCAtLaunchLow`. Use it to screen a launch and spacecraft price pair without the solver; any change in mass, module size, scale or orbit needs a new run.
+- **Terrestrial-baseline test.** `sensitivity.terrestrial_baseline` re-solves the 74 MW TDCM with every region at the highest hub price and the highest state land price in the workbook, at twice that hub price, and with the cost-optimal region excluded (sheet `Terrestrial_sensitivity`; `TerrHubLandRatio`, `TerrTwiceHubLandRatio`, `TerrExclRatio` and `TerrExclRegion` in `Summary`). The ODCM design stays the same, so only the terrestrial cost moves.
 - **Reporting.** `GHGreduction` and `WaterShare` both compare the cost-optimal designs; `GHGreductionBest`, `WaterShareBest`, `HVpureBase` and `HVmcMedian` are added to `Summary`.
 
 ## Launch cadence
@@ -93,7 +94,7 @@ Cadence is reported, not constrained. The headline is the 2030 analyst forecast 
   | Frontiers and portfolios | 1e-6 | 60 s |
   | Sensitivity and LCA | 1e-4 | 60 s |
 
-- **Reference run.** Python 3.13.5, NumPy 2.5.3, SciPy 1.18.1 (HiGHS 1.12.0), openpyxl 3.1.5 and matplotlib 3.11.2 on an 18-core Apple M5 Pro with 48 GB under macOS 26.6.2. The full study took 84.5 s.
+- **Reference run.** Python 3.13.5, NumPy 2.5.3, SciPy 1.18.1 (HiGHS 1.12.0), openpyxl 3.1.5 and matplotlib 3.11.2 on an 18-core Apple M5 Pro with 48 GB under macOS 26.6.2. The full study took 85.7 s.
 - **Parallelism.** The Monte Carlo uses every core. Frontier solves run on one worker unless `HYBRID_WORKERS` is set; `HYBRID_TIME_LIMIT_S` changes their time limit.
 - **Alternative inputs.** `TRACEABILITY_WORKBOOK` points the code at a different workbook.
 - **Run record.** `Run_info` records the machine, software versions, MIP gaps, and total and per-phase run times. `Cost_by_scale` records each solve's model size, gap, node count and timing.

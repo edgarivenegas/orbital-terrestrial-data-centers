@@ -1,5 +1,5 @@
 """
-scarcity.py -- constrained terrestrial expansion (Section 4.3, Tables 5 and 7, Figure 7).
+scarcity.py -- constrained terrestrial expansion (Section 4.2, Tables 5 and 7, Figure 6).
 
   K_T     terrestrial headroom [MW]: capacity the admissible regions can host
   nu_min  1 - K_T / Target, the minimum orbital share above the headroom
@@ -85,7 +85,7 @@ def headroom_table():
 
 
 def sweep():
-    """Figure 7: targets from 0.5 to 2 times each scenario's headroom."""
+    """Figure 6: targets from 0.5 to 2 times each scenario's headroom."""
     rows = []
     for name in SCENARIOS:
         H = headroom_of(name)
@@ -116,7 +116,7 @@ def main():
               f"target {h['target_mw'] / 1e3:6.1f} GW  portfolio ${h['portfolio_cost_musd'] / 1e3:,.0f}B")
     data.save_table("Headroom", head, description="Table 7: terrestrial headroom and the cheapest feasible portfolio "
                     "(S1, S8 at 5 GW; S9-S13 at 1.25 x headroom; $M PV, tCO2e, ML)")
-    data.save_table("Scarcity_sweep", sweep(), description="Figure 7: cheapest feasible portfolio for targets from 0.5 to 2 x headroom")
+    data.save_table("Scarcity_sweep", sweep(), description="Figure 6: cheapest feasible portfolio for targets from 0.5 to 2 x headroom")
 
 
 if __name__ == "__main__":

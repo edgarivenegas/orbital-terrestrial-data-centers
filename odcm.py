@@ -233,7 +233,6 @@ def build_and_solve_odcm(inst, scalars=None, *, objective="cost", epsilon_constr
     ok = res.x is not None and res.status in (0, 1)   # status 1: time limit with an incumbent
     if verbose:
         print(f"  [ODCM] status={res.status} ({res.message}) obj={res.fun if ok else None}")
-    
     out = {
         "success": ok,
         "status": res.status,
